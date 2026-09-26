@@ -1,16 +1,18 @@
 {
   "manifest_version": 3,
   "name": "LeetMesh",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "LeetCode activity companion for LeetMesh communities.",
   "permissions": [
     "storage"
   ],
   "host_permissions": [
-    "https://leetcode.com/*"
+    "https://leetcode.com/*",
+    "https://leetmesh.ishaan-dandekar.workers.dev/*"
   ],
   "action": {
-    "default_title": "LeetMesh"
+    "default_title": "LeetMesh",
+    "default_popup": "popup.html"
   },
   "content_scripts": [
     {

@@ -16,6 +16,10 @@ const commands = [
     name: "link",
     description: "Link your LeetCode account to your Discord account",
   },
+  {
+    name: "activity",
+    description: "See who is actively solving LeetCode problems",
+  },
 
 ];
 

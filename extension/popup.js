@@ -8,6 +8,7 @@ const unlinkButton = document.getElementById("unlink");
 const linkView = document.getElementById("linkView");
 const linkedView = document.getElementById("linkedView");
 const statusEl = document.getElementById("status");
+const problemEl = document.getElementById("problem");
 
 let detectedUsername = null;
 let linkToken = null;
@@ -44,6 +45,16 @@ async function detectUser() {
     const result = await chrome.tabs.sendMessage(tab.id, {
       type: "getLeetCodeUser",
     });
+
+    const problemResult = await chrome.tabs.sendMessage(tab.id, {
+      type: "getCurrentProblem",
+    });
+
+    if (problemResult?.problem) {
+      problemEl.textContent = problemResult.problem.title;
+    } else {
+      problemEl.textContent = "No LeetCode problem detected.";
+    }
 
     if (!result?.ok) {
       usernameEl.textContent = result?.error || "Could not detect your LeetCode account.";

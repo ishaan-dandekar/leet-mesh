@@ -328,6 +328,70 @@ async function handleExtensionTokenUnlink(request, env) {
   });
 }
 
+async function handleActivityHeartbeat(request, env) {
+  if (!env.DB) {
+    return json({ ok: false, error: "Database is not configured." }, 500);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: "Invalid JSON." }, 400);
+  }
+
+  const linkToken = typeof body.linkToken === "string" ? body.linkToken.trim() : "";
+  const problemSlug = typeof body.problemSlug === "string" ? body.problemSlug.trim() : "";
+  const problemTitle = typeof body.problemTitle === "string" ? body.problemTitle.trim() : "";
+
+  if (!/^[0-9a-f]{64}$/i.test(linkToken)) {
+    return json({ ok: false, error: "Invalid link session." }, 401);
+  }
+
+  if (!/^[a-z0-9-]{1,120}$/.test(problemSlug)) {
+    return json({ ok: false, error: "Invalid problem." }, 400);
+  }
+
+  if (!problemTitle || problemTitle.length > 200) {
+    return json({ ok: false, error: "Invalid problem title." }, 400);
+  }
+
+  const tokenHash = await sha256Hex(linkToken);
+  const tokenRow = await env.DB.prepare(
+    "SELECT discord_user_id FROM link_tokens WHERE token_hash = ?1",
+  ).bind(tokenHash).first();
+
+  if (!tokenRow) {
+    return json({ ok: false, error: "Your link session has expired or was revoked." }, 401);
+  }
+
+  const user = await env.DB.prepare(
+    "SELECT leetcode_username FROM users WHERE discord_user_id = ?1",
+  ).bind(tokenRow.discord_user_id).first();
+
+  if (!user) {
+    return json({ ok: false, error: "Your account is no longer linked." }, 401);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    `INSERT INTO activity (discord_user_id, leetcode_username, problem_slug, problem_title, last_seen)
+     VALUES (?1, ?2, ?3, ?4, ?5)
+     ON CONFLICT(discord_user_id) DO UPDATE SET
+       leetcode_username = excluded.leetcode_username,
+       problem_slug = excluded.problem_slug,
+       problem_title = excluded.problem_title,
+       last_seen = excluded.last_seen`,
+  ).bind(
+    tokenRow.discord_user_id,
+    user.leetcode_username,
+    problemSlug,
+    problemTitle,
+    now,
+  ).run();
+
+  return json({ ok: true, lastSeen: now });
+}
 async function handleDiscordInteraction(request, env, ctx) {
   const rawBody = await request.text();
 
@@ -384,6 +448,9 @@ export default {
     if (request.method === "OPTIONS" && url.pathname === "/api/link/claim") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
+    if (request.method === "OPTIONS" && url.pathname === "/api/activity/heartbeat") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
 
     if (request.method === "GET" && url.pathname === "/") {
       return json({
@@ -403,6 +470,9 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/link/claim") {
       return handleLinkClaim(request, env);
+    }
+    if (request.method === "POST" && url.pathname === "/api/activity/heartbeat") {
+      return handleActivityHeartbeat(request, env);
     }
 
     if (request.method === "POST" && url.pathname === "/api/link/unlink") {

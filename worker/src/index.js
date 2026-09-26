@@ -125,13 +125,14 @@ async function handleLinkCommand(interaction, env) {
     [
       "**LeetMesh account linking**",
       "",
-      `Your one-time code is **${code}**.`,
-      "It expires in **10 minutes**.",
-      "",
-      "Open a LeetCode problem page while signed in, open the LeetMesh extension, and enter this code.",
-      "If you linked the wrong Discord account, run **/unlink** here first, then run **/link** from the correct Discord account.",
-    ].join("\n"),
-  );
+Your one-time code is:
+```
+${code}
+```
+It expires in **10 minutes**. Use Discord's copy button on the code block.
+
+Open a LeetCode problem page while signed in, open the LeetMesh extension, and enter this code.
+If you linked the wrong Discord account, run **/unlink** here first, then run **/link** from the correct Discord account.
 }
 
 async function handleLinkClaim(request, env) {

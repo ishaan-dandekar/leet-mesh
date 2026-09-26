@@ -123,3 +123,9 @@ The extension reads the signed-in LeetCode username from the LeetCode page. Leet
 ### Extension unlinking
 
 For a current link, open the LeetMesh extension and click **Unlink account**. The extension revokes the server-side Discord ↔ LeetCode mapping and clears its local link state.
+
+## Live activity heartbeat
+
+The extension sends a small heartbeat every 2 minutes while the linked user has an active LeetCode problem tab. It records the current problem and server-side timestamp in D1.
+
+The backend does not receive solution code or keystrokes. Presence is considered recent based on the last heartbeat; the activity UI will be built on top of this data next.

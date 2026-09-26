@@ -16,12 +16,13 @@ const json = (body, status = 200, extraHeaders = {}) =>
     },
   });
 
-const ephemeralMessage = (content) =>
+const ephemeralMessage = (content, components = []) =>
   json({
     type: 4,
     data: {
       content,
       flags: 64,
+      components,
     },
   });
 
@@ -86,14 +87,14 @@ async function verifyDiscordRequest(request, publicKeyHex, rawBody) {
   );
 }
 
-async function handleLinkCommand(interaction, env) {
+async function handleLinkCommand(interaction, env, request) {
   if (!env.DB) {
     return ephemeralMessage("LeetMesh is connected, but its database is not configured yet.");
   }
 
   const discordUserId = interaction.member?.user?.id ?? interaction.user?.id;
   if (!discordUserId) {
-    return ephemeralMessage("I couldn't determine your Discord user ID.");
+    return ephemeralMessage("I could not determine your Discord user ID.");
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -104,7 +105,6 @@ async function handleLinkCommand(interaction, env) {
   ).bind(discordUserId, now).run();
 
   let code = null;
-
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const candidate = randomLinkCode();
     const result = await env.DB.prepare(
@@ -118,21 +118,40 @@ async function handleLinkCommand(interaction, env) {
   }
 
   if (!code) {
-    return ephemeralMessage("I couldn't generate a unique link code. Please try again.");
+    return ephemeralMessage("I could not generate a unique link code. Please try again.");
   }
+
+  const copyUrl = new URL('/copy', request.url);
+  copyUrl.searchParams.set('code', code);
 
   return ephemeralMessage(
     [
       "**LeetMesh account linking**",
       "",
-Your one-time code is:
-```
-${code}
-```
-It expires in **10 minutes**. Use Discord's copy button on the code block.
-
-Open a LeetCode problem page while signed in, open the LeetMesh extension, and enter this code.
-If you linked the wrong Discord account, run **/unlink** here first, then run **/link** from the correct Discord account.
+      "Your one-time code is:",
+      "```",
+      code,
+      "```",
+      "It expires in **10 minutes**.",
+      "",
+      "Click **Copy code** below, then open the LeetMesh extension on a signed-in LeetCode problem page.",
+      "",
+      "Unlinking is handled from the **LeetMesh extension**.",
+    ].join("\n"),
+    [
+      {
+        type: 1,
+        components: [
+          {
+            type: 2,
+            style: 5,
+            label: "Copy code",
+            url: copyUrl.toString(),
+          },
+        ],
+      },
+    ],
+  );
 }
 
 async function handleLinkClaim(request, env) {

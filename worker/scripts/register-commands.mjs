@@ -16,6 +16,10 @@ const commands = [
     name: "link",
     description: "Link your LeetCode account to your Discord account",
   },
+  {
+    name: "unlink",
+    description: "Remove the LeetCode account linked to your Discord account",
+  },
 ];
 
 const response = await fetch(

@@ -26,6 +26,47 @@ const ephemeralMessage = (content, components = []) =>
     },
   });
 
+const deferredEphemeralResponse = () =>
+  json({
+    type: 5,
+    data: {
+      flags: 64,
+    },
+  });
+
+async function editOriginalInteractionResponse(interaction, env, body) {
+  const applicationId = env.DISCORD_APPLICATION_ID;
+
+  if (!applicationId || !interaction.token) {
+    throw new Error("Discord interaction credentials are missing");
+  }
+
+  const response = await fetch(
+    "https://discord.com/api/v10/webhooks/" +
+      applicationId +
+      "/" +
+      interaction.token +
+      "/messages/@original",
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+
+  if (!response.ok) {
+    const responseBody = await response.text();
+    throw new Error(
+      "Discord response edit failed: " +
+        response.status +
+        " " +
+        responseBody,
+    );
+  }
+}
+
 function randomLinkCode(length = 8) {
   const bytes = new Uint8Array(length);
   crypto.getRandomValues(bytes);
@@ -155,14 +196,20 @@ async function verifyDiscordRequest(request, publicKeyHex, rawBody) {
   );
 }
 
-async function handleLinkCommand(interaction, env, request) {
+async function buildLinkResponse(interaction, env, request) {
   if (!env.DB) {
-    return ephemeralMessage("LeetMesh is connected, but its database is not configured yet.");
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "LeetMesh is connected, but its database is not configured yet.",
+    });
+    return;
   }
 
   const discordUserId = interaction.member?.user?.id ?? interaction.user?.id;
   if (!discordUserId) {
-    return ephemeralMessage("I could not determine your Discord user ID.");
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "I could not determine your Discord user ID.",
+    });
+    return;
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -186,25 +233,28 @@ async function handleLinkCommand(interaction, env, request) {
   }
 
   if (!code) {
-    return ephemeralMessage("I could not generate a unique link code. Please try again.");
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "I could not generate a unique link code. Please try again.",
+    });
+    return;
   }
 
-  const copyUrl = new URL('/copy', request.url);
-  copyUrl.searchParams.set('code', code);
+  const copyUrl = new URL("/copy", request.url);
+  copyUrl.searchParams.set("code", code);
 
-  return ephemeralMessage(
-    [
+  await editOriginalInteractionResponse(interaction, env, {
+    content: [
       "**LeetMesh account linking**",
       "",
       "Your one-time code is:",
       "[**`" + code + "`**](" + copyUrl.toString() + ")",
       "It expires in **10 minutes**.",
       "",
-      "Click **Copy code** below, then open the LeetMesh extension on a signed-in LeetCode problem page.",
+      "Click the code or **Copy code** below to copy it. Then open the LeetMesh extension on a signed-in LeetCode problem page.",
       "",
       "Unlinking is handled from the **LeetMesh extension**.",
     ].join("\n"),
-    [
+    components: [
       {
         type: 1,
         components: [
@@ -217,7 +267,7 @@ async function handleLinkCommand(interaction, env, request) {
         ],
       },
     ],
-  );
+  });
 }
 
 async function handleLinkClaim(request, env) {
@@ -364,7 +414,7 @@ async function handleExtensionTokenUnlink(request, env) {
   });
 }
 
-async function handleDiscordInteraction(request, env) {
+async function handleDiscordInteraction(request, env, ctx) {
   const rawBody = await request.text();
 
   let valid;
@@ -398,7 +448,13 @@ async function handleDiscordInteraction(request, env) {
     const commandName = interaction.data?.name;
 
     if (commandName === "link") {
-      return handleLinkCommand(interaction, env);
+      ctx.waitUntil(
+        buildLinkResponse(interaction, env, request).catch((error) => {
+          console.error("LeetMesh /link background error:", error);
+        }),
+      );
+
+      return deferredEphemeralResponse();
     }
 
     return ephemeralMessage("That LeetMesh command is not implemented yet.");
@@ -408,7 +464,7 @@ async function handleDiscordInteraction(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS" && url.pathname === "/api/link/claim") {
@@ -443,7 +499,7 @@ export default {
     }
 
     if (request.method === "POST" && url.pathname === "/discord/interactions") {
-      return handleDiscordInteraction(request, env);
+      return handleDiscordInteraction(request, env, ctx);
     }
 
     return json({ error: "Not found" }, 404);

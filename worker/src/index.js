@@ -16,13 +16,12 @@ const json = (body, status = 200, extraHeaders = {}) =>
     },
   });
 
-const ephemeralMessage = (content, components = []) =>
+const ephemeralMessage = (content) =>
   json({
     type: 4,
     data: {
       content,
       flags: 64,
-      components,
     },
   });
 
@@ -100,74 +99,6 @@ function hexToBytes(hex) {
   return bytes;
 }
 
-function htmlResponse(body, status = 200) {
-  return new Response(
-    '<!doctype html><html><head><meta charset="utf-8">' +
-      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-      '<meta name="robots" content="noindex,nofollow">' +
-      '<title>LeetMesh</title>' +
-      '<style>body{font-family:system-ui,sans-serif;background:#111318;color:#f4f5f7;min-height:100vh;display:grid;place-items:center;margin:0;padding:24px;box-sizing:border-box}.card{width:min(420px,100%);background:#1b1f27;border:1px solid #383d49;border-radius:14px;padding:24px;box-sizing:border-box;text-align:center}h1{font-size:22px;margin:0 0 10px}p{color:#b7bbc5;line-height:1.5}code{display:block;background:#111318;border-radius:8px;padding:14px;font-size:24px;letter-spacing:2px;margin:18px 0;user-select:all}button{border:0;border-radius:8px;background:#4D62E8;color:#fff;font-weight:600;padding:11px 18px;cursor:pointer}.ok{color:#8be28b}.error{color:#ff8e8e}</style>' +
-      '</head><body><main class="card">' + body + '</main></body></html>',
-    {
-      status,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store, no-cache, must-revalidate",
-        "referrer-policy": "no-referrer",
-        "x-robots-tag": "noindex, nofollow",
-      },
-    },
-  );
-}
-
-async function handleCopyPage(request, env) {
-  const url = new URL(request.url);
-  const code = (url.searchParams.get("code") || "").trim().toUpperCase();
-
-  if (!env.DB || !/^[A-Z0-9]{8}$/.test(code)) {
-    return htmlResponse('<h1>LeetMesh</h1><p class="error">This link code is invalid.</p>');
-  }
-
-  const now = Math.floor(Date.now() / 1000);
-  const link = await env.DB.prepare(
-    "SELECT expires_at, used_at FROM link_codes WHERE code = ?1",
-  ).bind(code).first();
-
-  if (!link || link.used_at || link.expires_at <= now) {
-    return htmlResponse('<h1>Code unavailable</h1><p class="error">This link code has expired or has already been used. Run <strong>/link</strong> in Discord to generate a new one.</p>');
-  }
-
-  const script = [
-    "<h1>LeetMesh link code</h1>",
-    '<p id="status">Copying your code…</p>',
-    "<code>" + code + "</code>",
-    '<button id="copy">Copy code</button>',
-  ].join('');
-
-  const javascript = '<script>' +
-    'const code=' + JSON.stringify(code) + ';' +
-    'const status=document.getElementById("status");' +
-    'const button=document.getElementById("copy");' +
-    'async function copyCode(){try{await navigator.clipboard.writeText(code);status.textContent="Code copied to your clipboard.";status.className="ok";button.textContent="Copied";}catch{status.textContent="Automatic copy was blocked. Click Copy code below.";status.className="error";}}' +
-    'button.addEventListener("click",copyCode);copyCode();' +
-    '</script>';
-
-  return new Response(
-    '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Copy LeetMesh code</title>' +
-    '<style>body{font-family:system-ui,sans-serif;background:#111318;color:#f4f5f7;min-height:100vh;display:grid;place-items:center;margin:0;padding:24px;box-sizing:border-box}.card{width:min(420px,100%);background:#1b1f27;border:1px solid #383d49;border-radius:14px;padding:24px;box-sizing:border-box;text-align:center}h1{font-size:22px;margin:0 0 10px}p{color:#b7bbc5;line-height:1.5}code{display:block;background:#111318;border-radius:8px;padding:14px;font-size:24px;letter-spacing:2px;margin:18px 0;user-select:all}button{border:0;border-radius:8px;background:#4D62E8;color:#fff;font-weight:600;padding:11px 18px;cursor:pointer}.ok{color:#8be28b}.error{color:#ff8e8e}</style></head><body><main class="card">' +
-    script + javascript +
-    '</main></body></html>',
-    {
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store, no-cache, must-revalidate",
-        "referrer-policy": "no-referrer",
-        "x-robots-tag": "noindex, nofollow",
-      },
-    },
-  );
-}
-
 async function verifyDiscordRequest(request, publicKeyHex, rawBody) {
   if (!publicKeyHex) {
     throw new Error("DISCORD_PUBLIC_KEY is not configured");
@@ -196,7 +127,7 @@ async function verifyDiscordRequest(request, publicKeyHex, rawBody) {
   );
 }
 
-async function buildLinkResponse(interaction, env, request) {
+async function buildLinkResponse(interaction, env) {
   if (!env.DB) {
     await editOriginalInteractionResponse(interaction, env, {
       content: "LeetMesh is connected, but its database is not configured yet.",
@@ -239,34 +170,17 @@ async function buildLinkResponse(interaction, env, request) {
     return;
   }
 
-  const copyUrl = new URL("/copy", request.url);
-  copyUrl.searchParams.set("code", code);
-
   await editOriginalInteractionResponse(interaction, env, {
     content: [
       "**LeetMesh account linking**",
       "",
-      "Your one-time code is:",
-      "[**`" + code + "`**](" + copyUrl.toString() + ")",
+      "Your one-time code is **`" + code + "`**.",
       "It expires in **10 minutes**.",
       "",
-      "Click the code or **Copy code** below to copy it. Then open the LeetMesh extension on a signed-in LeetCode problem page.",
+      "Open the LeetMesh extension on a signed-in LeetCode problem page and enter this code.",
       "",
       "Unlinking is handled from the **LeetMesh extension**.",
     ].join("\n"),
-    components: [
-      {
-        type: 1,
-        components: [
-          {
-            type: 2,
-            style: 5,
-            label: "Copy code",
-            url: copyUrl.toString(),
-          },
-        ],
-      },
-    ],
   });
 }
 
@@ -449,7 +363,7 @@ async function handleDiscordInteraction(request, env, ctx) {
 
     if (commandName === "link") {
       ctx.waitUntil(
-        buildLinkResponse(interaction, env, request).catch((error) => {
+        buildLinkResponse(interaction, env).catch((error) => {
           console.error("LeetMesh /link background error:", error);
         }),
       );
@@ -486,9 +400,6 @@ export default {
       });
     }
 
-    if (request.method === "GET" && url.pathname === "/copy") {
-      return handleCopyPage(request, env);
-    }
 
     if (request.method === "POST" && url.pathname === "/api/link/claim") {
       return handleLinkClaim(request, env);

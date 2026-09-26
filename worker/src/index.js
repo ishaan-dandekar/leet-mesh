@@ -250,10 +250,10 @@ async function handleUnlinkCommand(interaction, env) {
   if (!existingUser) {
     return ephemeralMessage(
       [
-        "**LeetMesh account linking**
-        
+        "**LeetMesh account linking**",
+        "",
         "You do not currently have a LeetCode account linked to this Discord account.",
-        
+        "",
         "Use **/link** when you are ready to link one.",
       ].join("\n"),
     );

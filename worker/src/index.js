@@ -206,10 +206,8 @@ async function handleUnlinkCommand(interaction, env) {
 
   const discordUserId = interaction.member?.user?.id ?? interaction.user?.id;
   if (!discordUserId) {
-    return ephemeralMessage("I couldn't determine your Discord user ID.");
+    return ephemeralMessage("I could not determine your Discord user ID.");
   }
-
-  const now = Math.floor(Date.now() / 1000);
 
   const existingUser = await env.DB.prepare(
     "SELECT leetcode_username FROM users WHERE discord_user_id = ?1",
@@ -224,10 +222,10 @@ async function handleUnlinkCommand(interaction, env) {
       [
         "**LeetMesh account linking**",
         "",
-        "You don't currently have a LeetCode account linked to this Discord account.",
+        "You do not currently have a LeetCode account linked to this Discord account.",
         "",
-        "Use **/link** when you're ready to link one.",
-      ].join("\\n"),
+        "Use **/link** when you are ready to link one.",
+      ].join("\n"),
     );
   }
 
@@ -239,10 +237,10 @@ async function handleUnlinkCommand(interaction, env) {
     [
       "**LeetMesh account unlinked**",
       "",
-      \`Your Discord account is no longer linked to **\${existingUser.leetcode_username}**.\`,
+      "Your Discord account is no longer linked to **" + existingUser.leetcode_username + "**.",
       "",
       "To link again, run **/link** and follow the instructions.",
-    ].join("\\n"),
+    ].join("\n"),
   );
 }
 

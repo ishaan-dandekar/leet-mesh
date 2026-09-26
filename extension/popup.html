@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LeetMesh</title>
+  <style>
+    body {
+      margin: 0;
+      width: 320px;
+      padding: 18px;
+      box-sizing: border-box;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #111318;
+      color: #f4f5f7;
+    }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    p { margin: 6px 0 14px; color: #b7bbc5; line-height: 1.4; }
+    label { display: block; font-size: 12px; margin: 12px 0 6px; color: #b7bbc5; }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px 11px;
+      border: 1px solid #383d49;
+      border-radius: 8px;
+      background: #1b1f27;
+      color: #f4f5f7;
+      outline: none;
+    }
+    input:focus { border-color: #4D62E8; }
+    button {
+      width: 100%;
+      margin-top: 14px;
+      padding: 10px 12px;
+      border: 0;
+      border-radius: 8px;
+      background: #4D62E8;
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.55; cursor: default; }
+    #status {
+      margin-top: 12px;
+      min-height: 20px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: #b7bbc5;
+    }
+    .user { color: #ffffff; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>LeetMesh</h1>
+  <p>Link this browser's signed-in LeetCode account to your Discord account.</p>
+
+  <label for="code">Discord /link code</label>
+  <input id="code" maxlength="8" autocomplete="off" placeholder="ABCDEFGH">
+
+  <label>Detected LeetCode account</label>
+  <div id="username" class="user">Checking…</div>
+
+  <button id="link" disabled>Link account</button>
+  <div id="status"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

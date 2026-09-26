@@ -46,6 +46,8 @@
       color: #8f95a3;
       line-height: 1.4;
     }
+    .danger { background: #7a2f38; }
+    .hidden { display: none; }
     #status {
       margin-top: 12px;
       min-height: 20px;
@@ -58,16 +60,34 @@
 </head>
 <body>
   <h1>LeetMesh</h1>
-  <p>Link this browser's signed-in LeetCode account to your Discord account.</p>
 
-  <label for="code">Discord /link code</label>
-  <input id="code" maxlength="8" autocomplete="off" placeholder="ABCDEFGH">
+  <div id="linkedView" class="hidden">
+    <p>Your browser is linked to:</p>
+    <div id="linkedUsername" class="user"></div>
+    <button id="unlink" class="danger">Unlink account</button>
+    <p class="hint">This removes the current Discord ↔ LeetCode pairing. You can link again afterward.</p>
+  </div>
 
-  <label>Detected LeetCode account</label>
-  <div id="username" class="user">Checking…</div>
+  <div id="linkView">
+    <p>Link this browser's signed-in LeetCode account to your Discord account.</p>
 
-  <button id="link" disabled>Link account</button>
-  <p class="hint">To unlink this Discord pairing, use <strong>/unlink</strong> in the Discord account that was linked.</p>
+    <label for="code">Discord /link code</label>
+    <input id="code" maxlength="8" autocomplete="off" placeholder="ABCDEFGH">
+
+    <label>Detected LeetCode account</label>
+    <div id="username" class="user">Checking…</div>
+
+    <button id="link" disabled>Link account</button>
+    <p class="hint">Run <strong>/link</strong> from the Discord account you want to connect. Use <strong>/unlink</strong> there if the wrong Discord account is already linked.</p>
+  </div>
+
+  <div id="legacyUnlinkView" class="hidden">
+    <label for="unlinkCode">Unlink code</label>
+    <input id="unlinkCode" maxlength="8" autocomplete="off" placeholder="ABCDEFGH">
+    <button id="unlinkLegacy" class="danger">Unlink existing account</button>
+    <p class="hint">For older links without an extension session, run <strong>/link</strong> in the Discord account currently linked, then enter that one-time code here.</p>
+  </div>
+
   <div id="status"></div>
 
   <script src="popup.js"></script>

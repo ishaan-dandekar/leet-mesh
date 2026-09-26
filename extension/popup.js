@@ -55,7 +55,7 @@ async function claimLink() {
   setStatus("Linking…");
 
   try {
-    const response = await fetch(\`\${WORKER_URL}/api/link/claim\`, {
+    const response = await fetch(`${WORKER_URL}/api/link/claim`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -77,7 +77,7 @@ async function claimLink() {
       linkedAt: Date.now(),
     });
 
-    setStatus(\`Linked successfully as \${detectedUsername}.\`);
+    setStatus(`Linked successfully as ${detectedUsername}.`);
   } catch (error) {
     setStatus(error instanceof Error ? error.message : "Linking failed.");
     linkButton.disabled = false;

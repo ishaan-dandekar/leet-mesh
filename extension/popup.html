@@ -40,6 +40,12 @@
       cursor: pointer;
     }
     button:disabled { opacity: 0.55; cursor: default; }
+    .hint {
+      margin-top: 10px;
+      font-size: 11px;
+      color: #8f95a3;
+      line-height: 1.4;
+    }
     #status {
       margin-top: 12px;
       min-height: 20px;
@@ -61,6 +67,7 @@
   <div id="username" class="user">Checking…</div>
 
   <button id="link" disabled>Link account</button>
+  <p class="hint">To unlink this Discord pairing, use <strong>/unlink</strong> in the Discord account that was linked.</p>
   <div id="status"></div>
 
   <script src="popup.js"></script>

@@ -43,7 +43,23 @@ async function sendHeartbeat() {
   const problem = {
     slug: match[1],
     title: tab.title?.replace(/\s*-\s*LeetCode.*$/i, "").trim() || match[1],
+    tags: [],
   };
+
+  try {
+    const details = await chrome.tabs.sendMessage(tab.id, {
+      type: "getCurrentProblemDetails",
+    });
+
+    if (details?.ok && details.problem) {
+      problem.title = details.problem.title || problem.title;
+      problem.tags = Array.isArray(details.problem.tags)
+        ? details.problem.tags
+        : [];
+    }
+  } catch {
+    // Tags are optional; the heartbeat can still be sent.
+  }
 
   try {
     await fetch(WORKER_URL + "/api/activity/heartbeat", {
@@ -55,6 +71,7 @@ async function sendHeartbeat() {
         linkToken: stored.linkToken,
         problemSlug: problem.slug,
         problemTitle: problem.title,
+        problemTags: problem.tags,
       }),
     });
   } catch {

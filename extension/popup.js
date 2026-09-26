@@ -3,6 +3,7 @@ const WORKER_URL = "https://leetmesh.ishaan-dandekar.workers.dev";
 const codeInput = document.getElementById("code");
 const usernameEl = document.getElementById("username");
 const linkedUsernameEl = document.getElementById("linkedUsername");
+const linkedProblemEl = document.getElementById("linkedProblem");
 const linkButton = document.getElementById("link");
 const unlinkButton = document.getElementById("unlink");
 const linkView = document.getElementById("linkView");
@@ -26,6 +27,31 @@ function showLinked(username) {
 function showLinking() {
   linkedView.classList.add("hidden");
   linkView.classList.remove("hidden");
+}
+
+async function detectProblem() {
+  const tabs = await chrome.tabs.query({
+    active: true,
+    lastFocusedWindow: true,
+  });
+
+  const tab = tabs[0];
+
+  if (!tab?.id) {
+    linkedProblemEl.textContent = "No LeetCode problem detected.";
+    return;
+  }
+
+  try {
+    const result = await chrome.tabs.sendMessage(tab.id, {
+      type: "getCurrentProblem",
+    });
+
+    linkedProblemEl.textContent =
+      result?.problem?.title || "No LeetCode problem detected.";
+  } catch {
+    linkedProblemEl.textContent = "Open a LeetCode problem page.";
+  }
 }
 
 async function detectUser() {
@@ -79,6 +105,7 @@ async function refreshView() {
 
   if (stored.leetcodeUsername && linkToken) {
     showLinked(stored.leetcodeUsername);
+    await detectProblem();
     return;
   }
 

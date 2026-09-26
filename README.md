@@ -93,3 +93,33 @@ The extension uses LeetCode's \`userStatus\` GraphQL query from the LeetCode pag
 ### Important verification limitation
 
 This MVP establishes the identity that the user's signed-in LeetCode page reports to the extension. It is not a cryptographic OAuth-style proof of account ownership. We will revisit stronger account verification if LeetCode provides a suitable authorization mechanism or we introduce an explicit ownership challenge.
+
+
+## Account linking instructions
+
+### Link a Discord account
+
+1. In the **Discord account you want to connect**, run **/link**.
+2. Copy the 8-character code from the private LeetMesh response.
+3. In Chromium, open a LeetCode problem page while signed in to the **LeetCode account you want to connect**.
+4. Open the LeetMesh extension.
+5. Confirm the detected LeetCode username is correct.
+6. Enter the Discord code and click **Link account**.
+
+The code expires after 10 minutes and can only be used once.
+
+### Wrong account linked?
+
+Run **/unlink** from the **Discord account that was linked by mistake**. This removes that Discord ↔ LeetCode mapping and invalidates any unused link codes for that Discord account.
+
+Then:
+
+1. Switch to the correct Discord account.
+2. Run **/link**.
+3. Complete the extension linking flow again.
+
+The extension does not have a separate server-side unlink button because unlinking must be authorized as the Discord account being removed. This prevents a browser-only action from unlinking an arbitrary Discord account.
+
+### Important
+
+The extension reads the signed-in LeetCode username from the LeetCode page. LeetMesh does not receive your LeetCode password or session cookie.

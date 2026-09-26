@@ -1,11 +1,11 @@
-const USER_STATUS_QUERY = \`
+const USER_STATUS_QUERY = `
   query UserStatus {
     userStatus {
       username
       isSignedIn
     }
   }
-\`;
+`;
 
 async function getCurrentLeetCodeUser() {
   const response = await fetch("/graphql", {
@@ -21,7 +21,7 @@ async function getCurrentLeetCodeUser() {
   });
 
   if (!response.ok) {
-    throw new Error(\`LeetCode returned HTTP \${response.status}\`);
+    throw new Error(`LeetCode returned HTTP ${response.status}`);
   }
 
   const payload = await response.json();

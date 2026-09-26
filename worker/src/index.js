@@ -110,7 +110,7 @@ async function handleLinkCommand(interaction, env) {
     [
       "**LeetMesh account linking**",
       "",
-      \`Your one-time code is **\${code}**.\`,
+      `Your one-time code is **${code}**.`,
       "It expires in **10 minutes**.",
       "",
       "Open LeetMesh on a LeetCode problem page and enter this code to pair your accounts.",

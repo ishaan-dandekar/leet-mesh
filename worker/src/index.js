@@ -1,11 +1,17 @@
 const LINK_CODE_TTL_SECONDS = 10 * 60;
 const LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+};
 
 const json = (body, status = 200, extraHeaders = {}) =>
   new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
+      ...CORS_HEADERS,
       ...extraHeaders,
     },
   });
@@ -104,12 +110,90 @@ async function handleLinkCommand(interaction, env) {
     [
       "**LeetMesh account linking**",
       "",
-      `Your one-time code is **${code}**.`,
+      \`Your one-time code is **\${code}**.\`,
       "It expires in **10 minutes**.",
       "",
-      "Use this code in the LeetMesh browser extension to connect your LeetCode account to this Discord account.",
+      "Open LeetMesh on a LeetCode problem page and enter this code to pair your accounts.",
     ].join("\n"),
   );
+}
+
+async function handleLinkClaim(request, env) {
+  if (!env.DB) {
+    return json({ ok: false, error: "Database is not configured." }, 500);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ ok: false, error: "Invalid JSON." }, 400);
+  }
+
+  const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+  const leetcodeUsername =
+    typeof body.leetcodeUsername === "string" ? body.leetcodeUsername.trim() : "";
+
+  if (!/^[A-Z0-9]{8}$/.test(code)) {
+    return json({ ok: false, error: "Enter the 8-character LeetMesh code from Discord." }, 400);
+  }
+
+  if (!/^[A-Za-z0-9_-]{1,30}$/.test(leetcodeUsername)) {
+    return json({ ok: false, error: "The detected LeetCode username is invalid." }, 400);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const link = await env.DB.prepare(
+    "SELECT code, discord_user_id, expires_at, used_at FROM link_codes WHERE code = ?1",
+  ).bind(code).first();
+
+  if (!link) {
+    return json({ ok: false, error: "That link code was not found." }, 404);
+  }
+
+  if (link.used_at) {
+    return json({ ok: false, error: "That link code has already been used." }, 409);
+  }
+
+  if (link.expires_at <= now) {
+    return json({ ok: false, error: "That link code has expired. Run /link in Discord to get a new one." }, 410);
+  }
+
+  const existingUsername = await env.DB.prepare(
+    "SELECT discord_user_id FROM users WHERE leetcode_username = ?1",
+  ).bind(leetcodeUsername).first();
+
+  if (existingUsername && existingUsername.discord_user_id !== link.discord_user_id) {
+    return json({ ok: false, error: "That LeetCode account is already linked to another Discord account." }, 409);
+  }
+
+  const existingUser = await env.DB.prepare(
+    "SELECT id FROM users WHERE discord_user_id = ?1",
+  ).bind(link.discord_user_id).first();
+
+  if (existingUser) {
+    await env.DB.prepare(
+      "UPDATE users SET leetcode_username = ?1, updated_at = ?2 WHERE discord_user_id = ?3",
+    ).bind(leetcodeUsername, now, link.discord_user_id).run();
+  } else {
+    await env.DB.prepare(
+      "INSERT INTO users (id, discord_user_id, leetcode_username, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+    ).bind(link.discord_user_id, link.discord_user_id, leetcodeUsername, now, now).run();
+  }
+
+  const consumed = await env.DB.prepare(
+    "UPDATE link_codes SET used_at = ?1 WHERE code = ?2 AND used_at IS NULL AND expires_at > ?3",
+  ).bind(now, code, now).run();
+
+  if (consumed.meta?.changes !== 1) {
+    return json({ ok: false, error: "That link code was used by another request. Please generate a new one." }, 409);
+  }
+
+  return json({
+    ok: true,
+    leetcodeUsername,
+    message: "LeetCode account linked successfully.",
+  });
 }
 
 async function handleDiscordInteraction(request, env) {
@@ -159,6 +243,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (request.method === "OPTIONS" && url.pathname === "/api/link/claim") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
     if (request.method === "GET" && url.pathname === "/") {
       return json({
         name: "LeetMesh API",
@@ -172,6 +260,10 @@ export default {
         service: "leetmesh-worker",
         databaseConfigured: Boolean(env.DB),
       });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/link/claim") {
+      return handleLinkClaim(request, env);
     }
 
     if (request.method === "POST" && url.pathname === "/discord/interactions") {

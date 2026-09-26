@@ -76,3 +76,20 @@ node scripts/register-commands.mjs
 \`\`\`
 
 Never commit or paste the bot token into the repository or chat.
+
+
+## Phase 1 linking test
+
+The first browser-extension flow now pairs a Discord account with the LeetCode account detected from the signed-in browser session.
+
+1. Run \`/link\` in the development Discord server.
+2. Open any \`https://leetcode.com/problems/<slug>/\` page while signed in.
+3. Load the \`extension/\` directory as an unpacked Chromium extension.
+4. Open the LeetMesh extension popup.
+5. Enter the one-time Discord code and click **Link account**.
+
+The extension uses LeetCode's \`userStatus\` GraphQL query from the LeetCode page context to read the signed-in username. LeetMesh does not receive the LeetCode session cookie or solution code.
+
+### Important verification limitation
+
+This MVP establishes the identity that the user's signed-in LeetCode page reports to the extension. It is not a cryptographic OAuth-style proof of account ownership. We will revisit stronger account verification if LeetCode provides a suitable authorization mechanism or we introduce an explicit ownership challenge.

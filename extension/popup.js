@@ -37,21 +37,20 @@ async function detectProblem() {
 
   const tab = tabs[0];
 
-  if (!tab?.id) {
-    linkedProblemEl.textContent = "No LeetCode problem detected.";
+  if (!tab?.url?.startsWith("https://leetcode.com/problems/")) {
+    linkedProblemEl.textContent = "Open a LeetCode problem page.";
     return;
   }
 
-  try {
-    const result = await chrome.tabs.sendMessage(tab.id, {
-      type: "getCurrentProblem",
-    });
+  const match = new URL(tab.url).pathname.match(/^\/problems\/([^/]+)/);
 
-    linkedProblemEl.textContent =
-      result?.problem?.title || "No LeetCode problem detected.";
-  } catch {
+  if (!match) {
     linkedProblemEl.textContent = "Open a LeetCode problem page.";
+    return;
   }
+
+  linkedProblemEl.textContent =
+    tab.title?.replace(/\s*-\s*LeetCode.*$/i, "").trim() || match[1];
 }
 
 async function detectUser() {
@@ -71,16 +70,6 @@ async function detectUser() {
     const result = await chrome.tabs.sendMessage(tab.id, {
       type: "getLeetCodeUser",
     });
-
-    const problemResult = await chrome.tabs.sendMessage(tab.id, {
-      type: "getCurrentProblem",
-    });
-
-    if (problemResult?.problem) {
-      problemEl.textContent = problemResult.problem.title;
-    } else {
-      problemEl.textContent = "No LeetCode problem detected.";
-    }
 
     if (!result?.ok) {
       usernameEl.textContent = result?.error || "Could not detect your LeetCode account.";

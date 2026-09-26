@@ -1,0 +1,1 @@
+ALTER TABLE activity ADD COLUMN problem_tags TEXT NOT NULL DEFAULT '[]';

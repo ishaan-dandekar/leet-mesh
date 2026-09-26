@@ -1,5 +1,6 @@
 const LINK_CODE_TTL_SECONDS = 10 * 60;
 const LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const ACTIVITY_ACTIVE_WINDOW_SECONDS = 5 * 60;
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -400,15 +401,12 @@ async function handleActivityHeartbeat(request, env) {
 
   return json({ ok: true, lastSeen: now });
 }
-async function buildActivityResponse(interaction, env) {
+async function getActivityPanelContent(env) {
   if (!env.DB) {
-    await editOriginalInteractionResponse(interaction, env, {
-      content: "LeetMesh database is not configured yet.",
-    });
-    return;
+    return "**LeetMesh Activity**\\n\\nLeetMesh database is not configured yet.";
   }
 
-  const cutoff = Math.floor(Date.now() / 1000) - 300;
+  const cutoff = Math.floor(Date.now() / 1000) - ACTIVITY_ACTIVE_WINDOW_SECONDS;
   const rows = await env.DB.prepare(
     `SELECT discord_user_id, problem_slug, problem_title, problem_tags, last_seen
      FROM activity
@@ -417,30 +415,7 @@ async function buildActivityResponse(interaction, env) {
   ).bind(cutoff).all();
 
   const active = rows.results || [];
-
-  if (active.length === 0) {
-    await editOriginalInteractionResponse(interaction, env, {
-      content: "**LeetMesh Activity**\n\nNo one is actively solving a problem right now.",
-    });
-    return;
-  }
-
-  const groups = new Map();
-  for (const row of active) {
-    if (!groups.has(row.problem_slug)) {
-      let tags = [];
-      try {
-        tags = JSON.parse(row.problem_tags || "[]");
-      } catch {}
-
-      groups.set(row.problem_slug, {
-        title: row.problem_title,
-        tags: tags.map((tag) => tag.name).filter(Boolean),
-        users: [],
-      });
-    }
-    groups.get(row.problem_slug).users.push(`<@${row.discord_user_id}>`);
-  }
+  const now = Math.floor(Date.now() / 1000);
 
   const lines = [
     "**LeetMesh Activity**",
@@ -449,14 +424,210 @@ async function buildActivityResponse(interaction, env) {
     "",
   ];
 
-  for (const group of groups.values()) {
-    const tagText = group.tags.length ? ` · ${group.tags.join(", ")}` : "";
-    lines.push(`**${group.title}**${tagText} — ${group.users.join(", ")}`);
+  if (active.length === 0) {
+    lines.push("No one is actively solving a problem right now.");
+  } else {
+    const groups = new Map();
+
+    for (const row of active) {
+      if (!groups.has(row.problem_slug)) {
+        let tags = [];
+        try {
+          tags = JSON.parse(row.problem_tags || "[]");
+        } catch {}
+
+        groups.set(row.problem_slug, {
+          title: row.problem_title,
+          tags: tags.map((tag) => tag.name).filter(Boolean),
+          users: [],
+        });
+      }
+
+      groups.get(row.problem_slug).users.push(`<@${row.discord_user_id}>`);
+    }
+
+    let truncated = false;
+    for (const group of groups.values()) {
+      const tagText = group.tags.length ? ` · ${group.tags.join(", ")}` : "";
+      const line = `**${group.title}**${tagText} — ${group.users.join(", ")}`;
+
+      if (lines.join("\\n").length + line.length + 2 > 1880) {
+        truncated = true;
+        break;
+      }
+
+      lines.push(line);
+    }
+
+    if (truncated) {
+      lines.push("…activity list truncated");
+    }
   }
 
-  await editOriginalInteractionResponse(interaction, env, {
-    content: lines.join("\n"),
+  lines.push("", `Last updated: <t:${now}:R>`);
+  return lines.join("\\n");
+}
+
+async function discordBotRequest(env, path, options = {}) {
+  if (!env.DISCORD_BOT_TOKEN) {
+    throw new Error("DISCORD_BOT_TOKEN is not configured");
+  }
+
+  const response = await fetch("https://discord.com/api/v10" + path, {
+    ...options,
+    headers: {
+      "Authorization": `Bot ${env.DISCORD_BOT_TOKEN}`,
+      "Content-Type": "application/json",
+      ...(options.headers || {}),
+    },
   });
+
+  const bodyText = await response.text();
+  let body = null;
+  try {
+    body = bodyText ? JSON.parse(bodyText) : null;
+  } catch {
+    body = bodyText;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      "Discord API request failed: " +
+        response.status +
+        " " +
+        (typeof body === "string" ? body : JSON.stringify(body)),
+    );
+  }
+
+  return body;
+}
+
+async function upsertActivityPanel(channelId, guildId, env) {
+  if (!env.DB) {
+    throw new Error("LeetMesh database is not configured");
+  }
+
+  const content = await getActivityPanelContent(env);
+  const payload = JSON.stringify({
+    content,
+    allowed_mentions: {
+      parse: [],
+    },
+  });
+
+  let panel = await env.DB.prepare(
+    "SELECT channel_id, guild_id, message_id FROM activity_panels WHERE channel_id = ?1",
+  ).bind(channelId).first();
+
+  if (panel) {
+    try {
+      await discordBotRequest(env, `/channels/${channelId}/messages/${panel.message_id}`, {
+        method: "PATCH",
+        body: payload,
+      });
+
+      await env.DB.prepare(
+        "UPDATE activity_panels SET updated_at = ?1, guild_id = ?2 WHERE channel_id = ?3",
+      ).bind(Math.floor(Date.now() / 1000), guildId || panel.guild_id || "", channelId).run();
+
+      return { created: false, messageId: panel.message_id };
+    } catch (error) {
+      if (!String(error.message || error).includes("Discord API request failed: 404")) {
+        throw error;
+      }
+
+      await env.DB.prepare(
+        "DELETE FROM activity_panels WHERE channel_id = ?1",
+      ).bind(channelId).run();
+
+      panel = null;
+    }
+  }
+
+  const message = await discordBotRequest(env, `/channels/${channelId}/messages`, {
+    method: "POST",
+    body: payload,
+  });
+
+  const messageId = message?.id;
+  if (!messageId) {
+    throw new Error("Discord did not return the activity panel message ID");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    `INSERT INTO activity_panels (channel_id, guild_id, message_id, updated_at)
+     VALUES (?1, ?2, ?3, ?4)`,
+  ).bind(channelId, guildId || "", messageId, now).run();
+
+  return { created: true, messageId };
+}
+
+async function buildActivityResponse(interaction, env) {
+  const channelId = interaction.channel_id;
+  if (!channelId) {
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "I could not determine the Discord channel for the activity panel.",
+    });
+    return;
+  }
+
+  try {
+    const result = await upsertActivityPanel(channelId, interaction.guild_id, env);
+    await editOriginalInteractionResponse(interaction, env, {
+      content: result.created
+        ? "Activity panel created in this channel. It will refresh automatically every 5 minutes."
+        : "Activity panel refreshed. It will continue refreshing automatically every 5 minutes.",
+    });
+  } catch (error) {
+    console.error("LeetMesh activity panel error:", error);
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "I could not update the activity panel. Check that the bot has permission to send and edit messages in this channel.",
+    });
+  }
+}
+
+async function refreshActivityPanels(env) {
+  if (!env.DB || !env.DISCORD_BOT_TOKEN) {
+    console.error("Activity panel refresh skipped: database or bot token is not configured");
+    return;
+  }
+
+  const panels = await env.DB.prepare(
+    "SELECT channel_id, message_id FROM activity_panels",
+  ).all();
+
+  const content = await getActivityPanelContent(env);
+
+  for (const panel of panels.results || []) {
+    try {
+      await discordBotRequest(
+        env,
+        `/channels/${panel.channel_id}/messages/${panel.message_id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            content,
+            allowed_mentions: {
+              parse: [],
+            },
+          }),
+        },
+      );
+
+      await env.DB.prepare(
+        "UPDATE activity_panels SET updated_at = ?1 WHERE channel_id = ?2",
+      ).bind(Math.floor(Date.now() / 1000), panel.channel_id).run();
+    } catch (error) {
+      if (String(error.message || error).includes("Discord API request failed: 404")) {
+        await env.DB.prepare(
+          "DELETE FROM activity_panels WHERE channel_id = ?1",
+        ).bind(panel.channel_id).run();
+      } else {
+        console.error("Failed to refresh activity panel:", error);
+      }
+    }
+  }
 }
 
 async function handleDiscordInteraction(request, env, ctx) {
@@ -509,7 +680,12 @@ async function handleDiscordInteraction(request, env, ctx) {
         }),
       );
 
-      return json({ type: 5 });
+      return json({
+        type: 5,
+        data: {
+          flags: 64,
+        },
+      });
     }
 
     return ephemeralMessage("That LeetMesh command is not implemented yet.");
@@ -519,6 +695,14 @@ async function handleDiscordInteraction(request, env, ctx) {
 }
 
 export default {
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(
+      refreshActivityPanels(env).catch((error) => {
+        console.error("LeetMesh activity panel cron error:", error);
+      }),
+    );
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 

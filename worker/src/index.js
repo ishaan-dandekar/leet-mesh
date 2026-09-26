@@ -113,7 +113,8 @@ async function handleLinkCommand(interaction, env) {
       `Your one-time code is **${code}**.`,
       "It expires in **10 minutes**.",
       "",
-      "Open LeetMesh on a LeetCode problem page and enter this code to pair your accounts.",
+      "Open a LeetCode problem page while signed in, open the LeetMesh extension, and enter this code.",
+      "If you linked the wrong Discord account, run **/unlink** here first, then run **/link** from the correct Discord account.",
     ].join("\n"),
   );
 }
@@ -196,6 +197,55 @@ async function handleLinkClaim(request, env) {
   });
 }
 
+
+
+async function handleUnlinkCommand(interaction, env) {
+  if (!env.DB) {
+    return ephemeralMessage("LeetMesh is connected, but its database is not configured yet.");
+  }
+
+  const discordUserId = interaction.member?.user?.id ?? interaction.user?.id;
+  if (!discordUserId) {
+    return ephemeralMessage("I couldn't determine your Discord user ID.");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+
+  const existingUser = await env.DB.prepare(
+    "SELECT leetcode_username FROM users WHERE discord_user_id = ?1",
+  ).bind(discordUserId).first();
+
+  await env.DB.prepare(
+    "DELETE FROM link_codes WHERE discord_user_id = ?1",
+  ).bind(discordUserId).run();
+
+  if (!existingUser) {
+    return ephemeralMessage(
+      [
+        "**LeetMesh account linking**",
+        "",
+        "You don't currently have a LeetCode account linked to this Discord account.",
+        "",
+        "Use **/link** when you're ready to link one.",
+      ].join("\\n"),
+    );
+  }
+
+  await env.DB.prepare(
+    "DELETE FROM users WHERE discord_user_id = ?1",
+  ).bind(discordUserId).run();
+
+  return ephemeralMessage(
+    [
+      "**LeetMesh account unlinked**",
+      "",
+      \`Your Discord account is no longer linked to **\${existingUser.leetcode_username}**.\`,
+      "",
+      "To link again, run **/link** and follow the instructions.",
+    ].join("\\n"),
+  );
+}
+
 async function handleDiscordInteraction(request, env) {
   const rawBody = await request.text();
 
@@ -231,6 +281,10 @@ async function handleDiscordInteraction(request, env) {
 
     if (commandName === "link") {
       return handleLinkCommand(interaction, env);
+    }
+
+    if (commandName === "unlink") {
+      return handleUnlinkCommand(interaction, env);
     }
 
     return ephemeralMessage("That LeetMesh command is not implemented yet.");

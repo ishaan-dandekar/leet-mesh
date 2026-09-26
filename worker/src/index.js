@@ -343,6 +343,12 @@ async function handleActivityHeartbeat(request, env) {
   const linkToken = typeof body.linkToken === "string" ? body.linkToken.trim() : "";
   const problemSlug = typeof body.problemSlug === "string" ? body.problemSlug.trim() : "";
   const problemTitle = typeof body.problemTitle === "string" ? body.problemTitle.trim() : "";
+  const problemTags = Array.isArray(body.problemTags)
+    ? body.problemTags
+        .filter((tag) => tag && typeof tag.name === "string")
+        .slice(0, 10)
+        .map((tag) => ({ name: tag.name, slug: typeof tag.slug === "string" ? tag.slug : "" }))
+    : [];
 
   if (!/^[0-9a-f]{64}$/i.test(linkToken)) {
     return json({ ok: false, error: "Invalid link session." }, 401);
@@ -375,18 +381,20 @@ async function handleActivityHeartbeat(request, env) {
 
   const now = Math.floor(Date.now() / 1000);
   await env.DB.prepare(
-    `INSERT INTO activity (discord_user_id, leetcode_username, problem_slug, problem_title, last_seen)
-     VALUES (?1, ?2, ?3, ?4, ?5)
+    `INSERT INTO activity (discord_user_id, leetcode_username, problem_slug, problem_title, problem_tags, last_seen)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
      ON CONFLICT(discord_user_id) DO UPDATE SET
        leetcode_username = excluded.leetcode_username,
        problem_slug = excluded.problem_slug,
        problem_title = excluded.problem_title,
+       problem_tags = excluded.problem_tags,
        last_seen = excluded.last_seen`,
   ).bind(
     tokenRow.discord_user_id,
     user.leetcode_username,
     problemSlug,
     problemTitle,
+    JSON.stringify(problemTags),
     now,
   ).run();
 
@@ -402,7 +410,7 @@ async function buildActivityResponse(interaction, env) {
 
   const cutoff = Math.floor(Date.now() / 1000) - 300;
   const rows = await env.DB.prepare(
-    `SELECT discord_user_id, problem_slug, problem_title, last_seen
+    `SELECT discord_user_id, problem_slug, problem_title, problem_tags, last_seen
      FROM activity
      WHERE last_seen >= ?1
      ORDER BY problem_title COLLATE NOCASE, last_seen DESC`
@@ -420,7 +428,16 @@ async function buildActivityResponse(interaction, env) {
   const groups = new Map();
   for (const row of active) {
     if (!groups.has(row.problem_slug)) {
-      groups.set(row.problem_slug, { title: row.problem_title, users: [] });
+      let tags = [];
+      try {
+        tags = JSON.parse(row.problem_tags || "[]");
+      } catch {}
+
+      groups.set(row.problem_slug, {
+        title: row.problem_title,
+        tags: tags.map((tag) => tag.name).filter(Boolean),
+        users: [],
+      });
     }
     groups.get(row.problem_slug).users.push(`<@${row.discord_user_id}>`);
   }
@@ -433,7 +450,8 @@ async function buildActivityResponse(interaction, env) {
   ];
 
   for (const group of groups.values()) {
-    lines.push(`**${group.title}** — ${group.users.join(", ")}`);
+    const tagText = group.tags.length ? ` · ${group.tags.join(", ")}` : "";
+    lines.push(`**${group.title}**${tagText} — ${group.users.join(", ")}`);
   }
 
   await editOriginalInteractionResponse(interaction, env, {

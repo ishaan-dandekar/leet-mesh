@@ -95,6 +95,22 @@ async function detectUser() {
   }
 }
 
+let refreshTimer = null;
+
+async function refreshCurrentProblem() {
+  await detectProblem();
+}
+
+function startDynamicUpdates() {
+  if (refreshTimer) {
+    clearInterval(refreshTimer);
+  }
+
+  refreshTimer = setInterval(() => {
+    refreshCurrentProblem().catch(() => {});
+  }, 1000);
+}
+
 async function refreshView() {
   const stored = await chrome.storage.local.get([
     "leetcodeUsername",
@@ -106,11 +122,13 @@ async function refreshView() {
   if (stored.leetcodeUsername && linkToken) {
     showLinked(stored.leetcodeUsername);
     await detectProblem();
+    startDynamicUpdates();
     return;
   }
 
   showLinking();
   await detectUser();
+  startDynamicUpdates();
 
   // Discard stale pre-token local state.
   if (stored.leetcodeUsername && !linkToken) {

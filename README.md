@@ -129,3 +129,7 @@ For a current link, open the LeetMesh extension and click **Unlink account**. Th
 The extension sends a small heartbeat every 2 minutes while the linked user has an active LeetCode problem tab. It records the current problem and server-side timestamp in D1.
 
 The backend does not receive solution code or keystrokes. Presence is considered recent based on the last heartbeat; the activity UI will be built on top of this data next.
+
+## Activity problem tags
+
+Live activity also records the LeetCode topic tags returned by the problem page and includes them in **/activity** when available. LeetCode's GraphQL question data exposes `topicTags` for a problem.

@@ -7,6 +7,17 @@ const USER_STATUS_QUERY = `
   }
 `;
 
+const QUESTION_TAGS_QUERY = `
+  query QuestionTags($titleSlug: String!) {
+    question(titleSlug: $titleSlug) {
+      topicTags {
+        name
+        slug
+      }
+    }
+  }
+`;
+
 async function getCurrentLeetCodeUser() {
   const response = await fetch("/graphql", {
     method: "POST",
@@ -26,6 +37,43 @@ async function getCurrentLeetCodeUser() {
 
   const payload = await response.json();
   return payload?.data?.userStatus;
+}
+
+async function getCurrentProblemDetails() {
+  const problem = getCurrentProblem();
+
+  if (!problem) {
+    return null;
+  }
+
+  const response = await fetch("/graphql", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    credentials: "include",
+    body: JSON.stringify({
+      query: QUESTION_TAGS_QUERY,
+      variables: {
+        titleSlug: problem.slug,
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`LeetCode returned HTTP ${response.status}`);
+  }
+
+  const payload = await response.json();
+  const tags = payload?.data?.question?.topicTags || [];
+
+  return {
+    ...problem,
+    tags: tags.map((tag) => ({
+      name: tag.name,
+      slug: tag.slug,
+    })),
+  };
 }
 
 function getCurrentProblem() {
@@ -80,5 +128,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       problem: getCurrentProblem(),
     });
     return;
+  }
+
+  if (message?.type === "getCurrentProblemDetails") {
+    getCurrentProblemDetails()
+      .then((problem) => sendResponse({ ok: true, problem }))
+      .catch((error) => {
+        sendResponse({
+          ok: false,
+          error: error instanceof Error ? error.message : "Could not read problem tags.",
+        });
+      });
+
+    return true;
   }
 });

@@ -98,9 +98,9 @@ async function handleCopyPage(request, env) {
 
   const script = [
     "<h1>LeetMesh link code</h1>",
-    "<p id="status">Copying your code…</p>",
+    '<p id="status">Copying your code…</p>',
     "<code>" + code + "</code>",
-    "<button id="copy">Copy code</button>",
+    '<button id="copy">Copy code</button>',
   ].join('');
 
   const javascript = '<script>' +

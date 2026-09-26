@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "LeetMesh",
+  "version": "0.1.0",
+  "description": "LeetCode activity companion for LeetMesh communities.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://leetcode.com/*"
+  ],
+  "action": {
+    "default_title": "LeetMesh"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://leetcode.com/problems/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

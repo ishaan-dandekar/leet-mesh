@@ -118,8 +118,14 @@ Then:
 2. Run **/link**.
 3. Complete the extension linking flow again.
 
-The extension does not have a separate server-side unlink button because unlinking must be authorized as the Discord account being removed. This prevents a browser-only action from unlinking an arbitrary Discord account.
+The extension now includes an **Unlink account** button for links created by the current extension. Successful links receive an opaque unlink token stored locally in the extension; the Worker stores only a SHA-256 hash of that token. The raw token is never shown in Discord or stored in D1.
 
 ### Important
 
 The extension reads the signed-in LeetCode username from the LeetCode page. LeetMesh does not receive your LeetCode password or session cookie.
+
+### Extension unlinking
+
+For a current link, open the LeetMesh extension and click **Unlink account**. The extension revokes the server-side Discord ↔ LeetCode mapping and clears its local link state.
+
+For a link created by an older extension version, the popup shows a recovery section. Run **/link** in the Discord account currently linked, then enter that one-time code in the extension and confirm **Unlink existing account**. The Worker also checks that the signed-in LeetCode username matches the linked account before removing the mapping.

@@ -2,7 +2,7 @@ const required = ["DISCORD_APPLICATION_ID", "DISCORD_BOT_TOKEN", "DISCORD_GUILD_
 
 for (const name of required) {
   if (!process.env[name]) {
-    console.error(\`Missing \${name}\`);
+    console.error(`Missing ${name}`);
     process.exit(1);
   }
 }
@@ -19,11 +19,11 @@ const commands = [
 ];
 
 const response = await fetch(
-  \`https://discord.com/api/v10/applications/\${applicationId}/guilds/\${guildId}/commands\`,
+  `https://discord.com/api/v10/applications/${applicationId}/guilds/${guildId}/commands`,
   {
     method: "PUT",
     headers: {
-      Authorization: \`Bot \${botToken}\`,
+      Authorization: `Bot ${botToken}`,
       "Content-Type": "application/json",
       "User-Agent": "LeetMesh/0.1 (https://github.com/ishaan-dandekar/leet-mesh)",
     },
@@ -34,7 +34,7 @@ const response = await fetch(
 const body = await response.text();
 
 if (!response.ok) {
-  console.error(\`Discord returned \${response.status}: \${body}\`);
+  console.error(`Discord returned ${response.status}: ${body}`);
   process.exit(1);
 }
 

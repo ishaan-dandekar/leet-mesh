@@ -36,7 +36,7 @@ The Worker is the backend for LeetMesh. Its first Discord interaction endpoint i
 
 \`POST /discord/interactions\`
 
-The current first command is \`/link\`, which creates a short-lived pairing code in D1. The browser-extension claim flow will consume that code in the next implementation step.
+The development guild exposes only **/link**. It creates a short-lived pairing code in D1; successful extension linking also creates a private unlink token for the extension.
 
 ### Required Cloudflare configuration
 
@@ -110,13 +110,9 @@ The code expires after 10 minutes and can only be used once.
 
 ### Wrong account linked?
 
-Run **/unlink** from the **Discord account that was linked by mistake**. This removes that Discord ↔ LeetCode mapping and invalidates any unused link codes for that Discord account.
+Use the **Unlink account** button in the LeetMesh extension. It removes the server-side Discord ↔ LeetCode mapping and clears the browser's local link state.
 
-Then:
-
-1. Switch to the correct Discord account.
-2. Run **/link**.
-3. Complete the extension linking flow again.
+Then run **/link** from the Discord account you actually want to connect and complete the extension flow again.
 
 The extension now includes an **Unlink account** button for links created by the current extension. Successful links receive an opaque unlink token stored locally in the extension; the Worker stores only a SHA-256 hash of that token. The raw token is never shown in Discord or stored in D1.
 
@@ -127,5 +123,3 @@ The extension reads the signed-in LeetCode username from the LeetCode page. Leet
 ### Extension unlinking
 
 For a current link, open the LeetMesh extension and click **Unlink account**. The extension revokes the server-side Discord ↔ LeetCode mapping and clears its local link state.
-
-For a link created by an older extension version, the popup shows a recovery section. Run **/link** in the Discord account currently linked, then enter that one-time code in the extension and confirm **Unlink existing account**. The Worker also checks that the signed-in LeetCode username matches the linked account before removing the mapping.

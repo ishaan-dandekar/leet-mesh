@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LeetMesh",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "LeetCode activity companion for LeetMesh communities.",
   "permissions": [
     "storage"

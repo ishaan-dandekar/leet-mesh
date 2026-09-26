@@ -19,23 +19,27 @@ async function detectUser() {
 
   const tab = tabs[0];
 
-  if (!tab?.id || !tab.url?.startsWith("https://leetcode.com/problems/")) {
+  if (!tab?.id) {
     usernameEl.textContent = "Open a LeetCode problem page first.";
     return;
   }
 
-  const result = await chrome.tabs.sendMessage(tab.id, {
-    type: "getLeetCodeUser",
-  });
+  try {
+    const result = await chrome.tabs.sendMessage(tab.id, {
+      type: "getLeetCodeUser",
+    });
 
-  if (!result?.ok) {
-    usernameEl.textContent = result?.error || "Could not detect your LeetCode account.";
-    return;
+    if (!result?.ok) {
+      usernameEl.textContent = result?.error || "Could not detect your LeetCode account.";
+      return;
+    }
+
+    detectedUsername = result.username;
+    usernameEl.textContent = result.username;
+    linkButton.disabled = false;
+  } catch {
+    usernameEl.textContent = "Open a LeetCode problem page first.";
   }
-
-  detectedUsername = result.username;
-  usernameEl.textContent = result.username;
-  linkButton.disabled = false;
 }
 
 async function claimLink() {

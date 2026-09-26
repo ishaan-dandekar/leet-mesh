@@ -34,17 +34,18 @@ async function sendHeartbeat() {
     return;
   }
 
+  const match = new URL(tab.url).pathname.match(/^\/problems\/([^/]+)/);
+
+  if (!match) {
+    return;
+  }
+
+  const problem = {
+    slug: match[1],
+    title: tab.title?.replace(/\s*-\s*LeetCode.*$/i, "").trim() || match[1],
+  };
+
   try {
-    const result = await chrome.tabs.sendMessage(tab.id, {
-      type: "getCurrentProblem",
-    });
-
-    const problem = result?.problem;
-
-    if (!problem?.slug || !problem?.title) {
-      return;
-    }
-
     await fetch(WORKER_URL + "/api/activity/heartbeat", {
       method: "POST",
       headers: {
@@ -57,7 +58,7 @@ async function sendHeartbeat() {
       }),
     });
   } catch {
-    // The active tab may have navigated or the content script may not be ready.
+    // Ignore transient network/navigation failures.
   }
 }
 

@@ -25,7 +25,6 @@ function showLinked(username) {
 function showLinking() {
   linkedView.classList.add("hidden");
   linkView.classList.remove("hidden");
-  legacyUnlinkView.classList.add("hidden");
 }
 
 async function detectUser() {
@@ -133,8 +132,10 @@ async function claimLink() {
 
 async function unlinkCurrentAccount() {
   if (!linkToken) {
-    showLegacyUnlink();
-    setStatus("This link was created before extension unlink sessions were added. Use /link in the linked Discord account to generate a one-time recovery code.");
+    setStatus("This browser link is unavailable. Run /link in Discord and link the account again.");
+    await chrome.storage.local.remove(["leetcodeUsername", "linkedAt"]);
+    showLinking();
+    await detectUser();
     return;
   }
 
@@ -173,10 +174,6 @@ async function unlinkCurrentAccount() {
 
 codeInput.addEventListener("input", () => {
   codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
-});
-
-unlinkCodeInput.addEventListener("input", () => {
-  unlinkCodeInput.value = unlinkCodeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 });
 
 linkButton.addEventListener("click", claimLink);

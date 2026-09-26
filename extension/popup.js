@@ -84,6 +84,10 @@ async function refreshView() {
 
   showLinking();
   await detectUser();
+
+  if (stored.leetcodeUsername && !linkToken) {
+    showLegacyUnlink();
+  }
 }
 
 async function claimLink() {

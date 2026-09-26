@@ -104,7 +104,7 @@ async function handleLinkCommand(interaction, env) {
     [
       "**LeetMesh account linking**",
       "",
-      \`Your one-time code is **\${code}**.\`,
+      `Your one-time code is **${code}**.`,
       "It expires in **10 minutes**.",
       "",
       "Use this code in the LeetMesh browser extension to connect your LeetCode account to this Discord account.",

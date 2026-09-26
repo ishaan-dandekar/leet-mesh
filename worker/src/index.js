@@ -392,6 +392,55 @@ async function handleActivityHeartbeat(request, env) {
 
   return json({ ok: true, lastSeen: now });
 }
+async function buildActivityResponse(interaction, env) {
+  if (!env.DB) {
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "LeetMesh database is not configured yet.",
+    });
+    return;
+  }
+
+  const cutoff = Math.floor(Date.now() / 1000) - 300;
+  const rows = await env.DB.prepare(
+    `SELECT discord_user_id, problem_slug, problem_title, last_seen
+     FROM activity
+     WHERE last_seen >= ?1
+     ORDER BY problem_title COLLATE NOCASE, last_seen DESC`
+  ).bind(cutoff).all();
+
+  const active = rows.results || [];
+
+  if (active.length === 0) {
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "**LeetMesh Activity**\n\nNo one is actively solving a problem right now.",
+    });
+    return;
+  }
+
+  const groups = new Map();
+  for (const row of active) {
+    if (!groups.has(row.problem_slug)) {
+      groups.set(row.problem_slug, { title: row.problem_title, users: [] });
+    }
+    groups.get(row.problem_slug).users.push(`<@${row.discord_user_id}>`);
+  }
+
+  const lines = [
+    "**LeetMesh Activity**",
+    "",
+    "🟢 Active within the last 5 minutes",
+    "",
+  ];
+
+  for (const group of groups.values()) {
+    lines.push(`**${group.title}** — ${group.users.join(", ")}`);
+  }
+
+  await editOriginalInteractionResponse(interaction, env, {
+    content: lines.join("\n"),
+  });
+}
+
 async function handleDiscordInteraction(request, env, ctx) {
   const rawBody = await request.text();
 
@@ -433,6 +482,16 @@ async function handleDiscordInteraction(request, env, ctx) {
       );
 
       return deferredEphemeralResponse();
+    }
+
+    if (commandName === "activity") {
+      ctx.waitUntil(
+        buildActivityResponse(interaction, env).catch((error) => {
+          console.error("LeetMesh /activity background error:", error);
+        }),
+      );
+
+      return json({ type: 5 });
     }
 
     return ephemeralMessage("That LeetMesh command is not implemented yet.");

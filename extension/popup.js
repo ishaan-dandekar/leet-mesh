@@ -1,15 +1,12 @@
 const WORKER_URL = "https://leetmesh.ishaan-dandekar.workers.dev";
 
 const codeInput = document.getElementById("code");
-const unlinkCodeInput = document.getElementById("unlinkCode");
 const usernameEl = document.getElementById("username");
 const linkedUsernameEl = document.getElementById("linkedUsername");
 const linkButton = document.getElementById("link");
 const unlinkButton = document.getElementById("unlink");
-const legacyUnlinkButton = document.getElementById("unlinkLegacy");
 const linkView = document.getElementById("linkView");
 const linkedView = document.getElementById("linkedView");
-const legacyUnlinkView = document.getElementById("legacyUnlinkView");
 const statusEl = document.getElementById("status");
 
 let detectedUsername = null;
@@ -23,19 +20,12 @@ function showLinked(username) {
   linkedUsernameEl.textContent = username;
   linkedView.classList.remove("hidden");
   linkView.classList.add("hidden");
-  legacyUnlinkView.classList.add("hidden");
 }
 
 function showLinking() {
   linkedView.classList.add("hidden");
   linkView.classList.remove("hidden");
   legacyUnlinkView.classList.add("hidden");
-}
-
-function showLegacyUnlink() {
-  linkedView.classList.add("hidden");
-  linkView.classList.remove("hidden");
-  legacyUnlinkView.classList.remove("hidden");
 }
 
 async function detectUser() {
@@ -85,8 +75,9 @@ async function refreshView() {
   showLinking();
   await detectUser();
 
+  // Discard stale pre-token local state.
   if (stored.leetcodeUsername && !linkToken) {
-    showLegacyUnlink();
+    await chrome.storage.local.remove(["leetcodeUsername", "linkedAt"]);
   }
 }
 
@@ -180,51 +171,6 @@ async function unlinkCurrentAccount() {
   }
 }
 
-async function unlinkLegacyAccount() {
-  const code = unlinkCodeInput.value.trim().toUpperCase();
-
-  if (!/^[A-Z0-9]{8}$/.test(code)) {
-    setStatus("Enter the 8-character /link code from the Discord account currently linked.");
-    return;
-  }
-
-  if (!detectedUsername) {
-    setStatus("Open LeetCode while signed in to the account you want to unlink.");
-    return;
-  }
-
-  legacyUnlinkButton.disabled = true;
-  setStatus("Unlinking…");
-
-  try {
-    const response = await fetch(WORKER_URL + "/api/link/unlink-with-code", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        code,
-        leetcodeUsername: detectedUsername,
-      }),
-    });
-
-    const body = await response.json();
-
-    if (!response.ok || !body.ok) {
-      throw new Error(body?.error || "Unlinking failed.");
-    }
-
-    await chrome.storage.local.remove(["linkToken", "leetcodeUsername", "linkedAt"]);
-    unlinkCodeInput.value = "";
-    setStatus("Unlinked " + body.leetcodeUsername + ".");
-    showLinking();
-    await detectUser();
-  } catch (error) {
-    setStatus(error instanceof Error ? error.message : "Unlinking failed.");
-    legacyUnlinkButton.disabled = false;
-  }
-}
-
 codeInput.addEventListener("input", () => {
   codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 });
@@ -235,7 +181,6 @@ unlinkCodeInput.addEventListener("input", () => {
 
 linkButton.addEventListener("click", claimLink);
 unlinkButton.addEventListener("click", unlinkCurrentAccount);
-unlinkLegacyButton.addEventListener("click", unlinkLegacyAccount);
 
 refreshView().catch((error) => {
   setStatus(error instanceof Error ? error.message : "Could not load LeetMesh.");

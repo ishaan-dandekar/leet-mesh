@@ -15,5 +15,15 @@
     "DISCORD_APPLICATION_ID": "1553432330847133818",
     "DISCORD_PUBLIC_KEY": "ee4bd702e90e78f0a3cb362ba169528a824cb68484b43d8a6729b114bc3d8a44",
     "DISCORD_GUILD_ID": "1552958510671724605"
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "secrets": {
+    "required": [
+      "DISCORD_BOT_TOKEN"
+    ]
   }
 }

@@ -15,6 +15,7 @@ const commands = [
   {
     name: "link",
     description: "Post the LeetCode account linking panel",
+    default_member_permissions: "8",
   },
   {
     name: "activity",

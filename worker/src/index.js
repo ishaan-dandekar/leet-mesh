@@ -684,18 +684,6 @@ async function upsertActivityPanel(channelId, guildId, env) {
   return { created: true, messageId };
 }
 
-async function activityPanelExists(channelId, env) {
-  if (!env.DB || !channelId) {
-    return false;
-  }
-
-  const panel = await env.DB.prepare(
-    "SELECT message_id FROM activity_panels WHERE channel_id = ?1",
-  ).bind(channelId).first();
-
-  return Boolean(panel);
-}
-
 async function createActivityPanelFromInteraction(interaction, env) {
   if (!env.DB) {
     await editOriginalInteractionResponse(interaction, env, {

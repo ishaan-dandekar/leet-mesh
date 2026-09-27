@@ -1,7 +1,8 @@
 [
   {
     "name": "link",
-    "description": "Link your LeetCode account to your Discord account"
+    "description": "Link your LeetCode account to your Discord account",
+    "default_member_permissions": "8"
   },
   {
     "name": "activity",

@@ -9,6 +9,7 @@ async function ensureHeartbeatAlarm() {
     await chrome.alarms.create(HEARTBEAT_ALARM, {
       delayInMinutes: HEARTBEAT_MINUTES,
       periodInMinutes: HEARTBEAT_MINUTES,
+      persistAcrossSessions: true,
     });
   }
 }
@@ -17,6 +18,8 @@ const RECENT_PROBLEM_PAGES_KEY = "recentProblemPages";
 const RECENT_PROBLEM_MAX_AGE_MINUTES = 15;
 const RECENT_PROBLEM_MAX_AGE_MS =
   RECENT_PROBLEM_MAX_AGE_MINUTES * 60 * 1000;
+const PROBLEM_TAGS_CACHE_KEY = "problemTagsCache";
+const PROBLEM_TAGS_CACHE_MAX_ENTRIES = 200;
 
 function getProblemFromTab(tab) {
   const url = tab?.url;
@@ -196,12 +199,56 @@ async function getLastVisitedOpenProblem() {
   return candidates[0] || null;
 }
 
+async function getCachedProblemTags(slug) {
+  const stored = await chrome.storage.local.get(PROBLEM_TAGS_CACHE_KEY);
+  const cache = stored[PROBLEM_TAGS_CACHE_KEY];
+
+  if (!cache || typeof cache !== "object") {
+    return null;
+  }
+
+  const cached = cache[slug];
+  if (!Array.isArray(cached?.tags)) {
+    return null;
+  }
+
+  return cached.tags;
+}
+
+async function cacheProblemTags(slug, tags) {
+  const stored = await chrome.storage.local.get(PROBLEM_TAGS_CACHE_KEY);
+  const cache =
+    stored[PROBLEM_TAGS_CACHE_KEY] &&
+    typeof stored[PROBLEM_TAGS_CACHE_KEY] === "object"
+      ? stored[PROBLEM_TAGS_CACHE_KEY]
+      : {};
+
+  cache[slug] = {
+    tags: Array.isArray(tags) ? tags : [],
+    cachedAt: Date.now(),
+  };
+
+  const entries = Object.entries(cache)
+    .sort((a, b) => (b[1]?.cachedAt || 0) - (a[1]?.cachedAt || 0))
+    .slice(0, PROBLEM_TAGS_CACHE_MAX_ENTRIES);
+
+  await chrome.storage.local.set({
+    [PROBLEM_TAGS_CACHE_KEY]: Object.fromEntries(entries),
+  });
+}
+
 async function getProblemDetails(tab, problem) {
   const result = {
     slug: problem.slug,
     title: problem.title,
     tags: [],
   };
+
+  const cachedTags = await getCachedProblemTags(problem.slug);
+  if (cachedTags !== null) {
+    result.tags = cachedTags;
+    return result;
+  }
 
   if (!tab?.id) {
     return result;
@@ -217,6 +264,8 @@ async function getProblemDetails(tab, problem) {
       result.tags = Array.isArray(details.problem.tags)
         ? details.problem.tags
         : [];
+
+      await cacheProblemTags(problem.slug, result.tags);
     }
   } catch {
     // Tags are optional; the heartbeat can still be sent.
@@ -243,18 +292,37 @@ async function sendHeartbeat() {
   const problem = await getProblemDetails(lastVisited.tab, lastVisited.problem);
 
   try {
-    await fetch(WORKER_URL + "/api/activity/heartbeat", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
+    const response = await fetch(
+      WORKER_URL + "/api/activity/heartbeat",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          linkToken: stored.linkToken,
+          problemSlug: problem.slug,
+          problemTitle: problem.title,
+          problemTags: problem.tags,
+        }),
       },
-      body: JSON.stringify({
-        linkToken: stored.linkToken,
-        problemSlug: problem.slug,
-        problemTitle: problem.title,
-        problemTags: problem.tags,
-      }),
-    });
+    );
+
+    if (!response.ok) {
+      console.warn(
+        "LeetMesh heartbeat failed:",
+        response.status,
+        response.statusText,
+      );
+
+      if (response.status === 401) {
+        await chrome.storage.local.remove([
+          "linkToken",
+          "leetcodeUsername",
+          "linkedAt",
+        ]);
+      }
+    }
   } catch {
     // Ignore transient network/navigation failures.
   }
@@ -271,12 +339,10 @@ chrome.runtime.onStartup.addListener(() => {
     .catch(() => {});
 });
 
-chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+chrome.tabs.onActivated.addListener(({ tabId }) => {
   chrome.tabs.get(tabId)
     .then((tab) => rememberCurrentVisit(tab))
     .catch(() => {});
-
-  rememberFocusedProblemTab(windowId).catch(() => {});
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {

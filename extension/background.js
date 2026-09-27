@@ -109,6 +109,7 @@ async function getLastVisitedOpenProblem() {
     : [];
 
   const validEntries = [];
+  let firstOpenProblem = null;
 
   for (const entry of recent) {
     if (typeof entry?.tabId !== "number") {
@@ -131,10 +132,12 @@ async function getLastVisitedOpenProblem() {
         lastVisitedAt: entry.lastVisitedAt || 0,
       });
 
-      return {
-        tab,
-        problem,
-      };
+      if (!firstOpenProblem) {
+        firstOpenProblem = {
+          tab,
+          problem,
+        };
+      }
     } catch {
       // The tab was closed or is no longer accessible.
     }
@@ -146,7 +149,7 @@ async function getLastVisitedOpenProblem() {
     });
   }
 
-  return null;
+  return firstOpenProblem;
 }
 
 async function getProblemDetails(tab, problem) {
@@ -231,7 +234,10 @@ chrome.tabs.onActivated.addListener(({ tabId }) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.url || changeInfo.status === "complete") {
+  if (
+    tab.active &&
+    (changeInfo.url || changeInfo.status === "complete")
+  ) {
     rememberProblemTab(tab).catch(() => {});
   }
 });

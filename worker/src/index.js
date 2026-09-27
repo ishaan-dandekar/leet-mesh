@@ -1096,7 +1096,11 @@ export default {
     }
 
 
-    if (request.method === "GET" && url.pathname === "/api/identity") {\n      return handleIdentityExport(request, env, ctx);\n    }\n\n    if (request.method === "POST" && url.pathname === "/api/link/claim") {
+    if (request.method === "GET" && url.pathname === "/api/identity") {
+      return handleIdentityExport(request, env, ctx);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/link/claim") {
       return handleLinkClaim(request, env);
     }
     if (request.method === "POST" && url.pathname === "/api/activity/heartbeat") {

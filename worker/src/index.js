@@ -34,6 +34,35 @@ const deferredEphemeralResponse = () =>
     },
   });
 
+async function deleteOriginalInteractionResponse(interaction, env) {
+  const applicationId = env.DISCORD_APPLICATION_ID;
+
+  if (!applicationId || !interaction.token) {
+    throw new Error("Discord interaction credentials are missing");
+  }
+
+  const response = await fetch(
+    "https://discord.com/api/v10/webhooks/" +
+      applicationId +
+      "/" +
+      interaction.token +
+      "/messages/@original",
+    {
+      method: "DELETE",
+    },
+  );
+
+  if (!response.ok && response.status !== 404) {
+    const responseBody = await response.text();
+    throw new Error(
+      "Discord response deletion failed: " +
+        response.status +
+        " " +
+        responseBody,
+    );
+  }
+}
+
 async function editOriginalInteractionResponse(interaction, env, body) {
   const applicationId = env.DISCORD_APPLICATION_ID;
 
@@ -625,7 +654,7 @@ async function createActivityPanelFromInteraction(interaction, env) {
   ).run();
 }
 
-async function buildActivityResponse(interaction, env, panelAlreadyExists) {
+async function buildActivityResponse(interaction, env) {
   const channelId = interaction.channel_id;
   if (!channelId) {
     await editOriginalInteractionResponse(interaction, env, {
@@ -634,23 +663,25 @@ async function buildActivityResponse(interaction, env, panelAlreadyExists) {
     return;
   }
 
+  let panelAlreadyExists = false;
+
   try {
+    panelAlreadyExists = await activityPanelExists(channelId, env);
+
     if (!panelAlreadyExists) {
       await createActivityPanelFromInteraction(interaction, env);
       return;
     }
 
-    const result = await upsertActivityPanel(channelId, interaction.guild_id, env);
-
-    await editOriginalInteractionResponse(interaction, env, {
-      content: result.created
-        ? "Activity panel recreated in this channel. It will refresh automatically every 5 minutes."
-        : "Activity panel refreshed. It will continue refreshing automatically every 5 minutes.",
-    });
+    await upsertActivityPanel(channelId, interaction.guild_id, env);
+    await deleteOriginalInteractionResponse(interaction, env);
   } catch (error) {
     console.error("LeetMesh activity panel error:", error);
+
     await editOriginalInteractionResponse(interaction, env, {
-      content: "I could not update the activity panel. Check that the bot has permission to send and edit messages in this channel.",
+      content: panelAlreadyExists
+        ? "I could not refresh the existing activity panel. Check that the bot has permission to edit messages in this channel and that DISCORD_BOT_TOKEN is configured."
+        : "I could not create the activity panel. Check that the bot has permission to send messages in this channel.",
     });
   }
 }
@@ -745,31 +776,13 @@ async function handleDiscordInteraction(request, env, ctx) {
     }
 
     if (commandName === "activity") {
-      let panelAlreadyExists = false;
-
-      try {
-        panelAlreadyExists = await activityPanelExists(
-          interaction.channel_id,
-          env,
-        );
-      } catch (error) {
-        console.error("LeetMesh /activity panel lookup error:", error);
-      }
-
       ctx.waitUntil(
-        buildActivityResponse(interaction, env, panelAlreadyExists).catch((error) => {
+        buildActivityResponse(interaction, env).catch((error) => {
           console.error("LeetMesh /activity background error:", error);
         }),
       );
 
-      return panelAlreadyExists
-        ? json({
-            type: 5,
-            data: {
-              flags: 64,
-            },
-          })
-        : json({ type: 5 });
+      return json({ type: 5 });
     }
 
     return ephemeralMessage("That LeetMesh command is not implemented yet.");

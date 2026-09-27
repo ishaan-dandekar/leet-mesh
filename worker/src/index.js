@@ -1096,6 +1096,15 @@ async function handleDiscordInteraction(request, env, ctx) {
     const commandName = interaction.data?.name;
 
     if (commandName === "link") {
+      const permissions = interaction.member?.permissions;
+      const isAdministrator =
+        typeof permissions === "string" &&
+        (BigInt(permissions) & (1n << 3n)) !== 0n;
+
+      if (!isAdministrator) {
+        return ephemeralMessage("Only Discord administrators can post the LeetMesh linking panel.");
+      }
+
       return buildLinkPanelResponse();
     }
 

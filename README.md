@@ -20,8 +20,7 @@ Browser Extension
       ▼
 Cloudflare Worker ───────► Discord
       │
-      ├── D1
-      └── Durable Objects
+      └── D1
       │
       ▼
   LeetCode
@@ -36,14 +35,14 @@ The Worker is the backend for LeetMesh. Its first Discord interaction endpoint i
 
 \`POST /discord/interactions\`
 
-The development guild exposes only **/link**. It creates a short-lived pairing code in D1; successful extension linking also creates a private unlink token for the extension.
+The development guild exposes **/link** and **/activity**. `/link` creates a short-lived pairing code in D1; successful extension linking also creates a private unlink token for the extension. `/activity` maintains one persistent activity panel message per channel and refreshes it every 5 minutes.
 
 ### Required Cloudflare configuration
 
-Set the Discord application public key as a Worker secret:
+The Discord application public key is configured in `wrangler.jsonc`. Store the bot token as a Worker secret:
 
 \`\`\`bash
-npx wrangler secret put DISCORD_PUBLIC_KEY
+npx wrangler secret put DISCORD_BOT_TOKEN
 \`\`\`
 
 Create a D1 database named \`leetmesh-state\`, bind it as \`DB\`, then apply migrations:
@@ -66,7 +65,7 @@ Set the Interactions Endpoint URL in the Discord Developer Portal to:
 https://<your-worker-host>/discord/interactions
 \`\`\`
 
-Then register the \`/link\` command for the development guild with:
+Then register the \`/link\` and \`/activity\` commands for the development guild with:
 
 \`\`\`bash
 DISCORD_APPLICATION_ID="<application-id>" \\
@@ -126,9 +125,9 @@ For a current link, open the LeetMesh extension and click **Unlink account**. Th
 
 ## Live activity heartbeat
 
-The extension sends a small heartbeat every 2 minutes while the linked user has an active LeetCode problem tab. It records the current problem and server-side timestamp in D1.
+The extension sends a small heartbeat every 2 minutes while the linked user has a recent open LeetCode problem tab. It tracks the most recently visited open problem across browser windows and keeps that visit eligible for 15 minutes.
 
-The backend does not receive solution code or keystrokes. Presence is considered recent based on the last heartbeat; the activity UI will be built on top of this data next.
+The backend does not receive solution code or keystrokes. Presence is considered recent based on the last heartbeat, with the Discord activity panel refreshing every 5 minutes.
 
 ## Activity problem tags
 

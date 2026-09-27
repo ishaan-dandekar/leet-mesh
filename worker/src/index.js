@@ -412,6 +412,13 @@ async function handleLinkClaim(request, env) {
     return json({ ok: false, error: "That link code has expired. Run /link in Discord to get a new one." }, 410);
   }
 
+  // A fresh Discord link code is enough to prove ownership of the Discord account.
+  // If this Discord account already has a LeetCode link, allow the extension to
+  // restore that link after reinstall by issuing a fresh token.
+  const existingUser = await env.DB.prepare(
+    "SELECT id, leetcode_username FROM users WHERE discord_user_id = ?1",
+  ).bind(link.discord_user_id).first();
+
   const existingUsername = await env.DB.prepare(
     "SELECT discord_user_id FROM users WHERE leetcode_username = ?1",
   ).bind(leetcodeUsername).first();
@@ -419,10 +426,6 @@ async function handleLinkClaim(request, env) {
   if (existingUsername && existingUsername.discord_user_id !== link.discord_user_id) {
     return json({ ok: false, error: "That LeetCode account is already linked to another Discord account." }, 409);
   }
-
-  const existingUser = await env.DB.prepare(
-    "SELECT id FROM users WHERE discord_user_id = ?1",
-  ).bind(link.discord_user_id).first();
 
   if (existingUser) {
     await env.DB.prepare(
@@ -457,7 +460,10 @@ async function handleLinkClaim(request, env) {
     ok: true,
     leetcodeUsername,
     linkToken,
-    message: "LeetCode account linked successfully.",
+    restored: Boolean(existingUser),
+    message: existingUser
+      ? "Existing LeetMesh link restored successfully."
+      : "LeetCode account linked successfully.",
   });
 }
 

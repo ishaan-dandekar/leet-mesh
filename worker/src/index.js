@@ -1,6 +1,7 @@
 const LINK_CODE_TTL_SECONDS = 10 * 60;
 const LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ACTIVITY_ACTIVE_WINDOW_SECONDS = 5 * 60;
+const IDENTITY_CACHE_TTL_SECONDS = 30 * 60;
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -500,6 +501,45 @@ async function handleExtensionTokenUnlink(request, env) {
     leetcodeUsername: user.leetcode_username,
     message: "LeetCode account unlinked successfully.",
   });
+}
+
+async function handleIdentityExport(request, env, ctx) {
+  if (!env.IDENTITY_API_SECRET) {
+    return json({ ok: false, error: "Identity API is not configured." }, 503);
+  }
+
+  const authorization = request.headers.get("Authorization") || "";
+  if (authorization !== `Bearer ${env.IDENTITY_API_SECRET}`) {
+    return json({ ok: false, error: "Unauthorized." }, 401);
+  }
+
+  const cache = caches.default;
+  const cacheKey = new Request(new URL("/api/identity", request.url).toString(), {
+    method: "GET",
+  });
+
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  if (!env.DB) {
+    return json({ ok: false, error: "Database is not configured." }, 500);
+  }
+
+  const result = await env.DB.prepare(
+    "SELECT discord_user_id AS discordUserId, leetcode_username AS leetcodeUsername FROM users WHERE leetcode_username IS NOT NULL ORDER BY discord_user_id",
+  ).all();
+
+  const response = json({
+    ok: true,
+    users: result.results || [],
+  }, 200, {
+    "Cache-Control": `public, max-age=${IDENTITY_CACHE_TTL_SECONDS}`,
+  });
+
+  ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  return response;
 }
 
 async function handleActivityHeartbeat(request, env) {
@@ -1056,7 +1096,7 @@ export default {
     }
 
 
-    if (request.method === "POST" && url.pathname === "/api/link/claim") {
+    if (request.method === "GET" && url.pathname === "/api/identity") {\n      return handleIdentityExport(request, env, ctx);\n    }\n\n    if (request.method === "POST" && url.pathname === "/api/link/claim") {
       return handleLinkClaim(request, env);
     }
     if (request.method === "POST" && url.pathname === "/api/activity/heartbeat") {

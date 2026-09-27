@@ -14,10 +14,13 @@ async function ensureHeartbeatAlarm() {
 }
 
 const RECENT_PROBLEM_PAGES_KEY = "recentProblemPages";
-const MAX_RECENT_PROBLEM_PAGES = 20;
+const RECENT_PROBLEM_MAX_AGE_MINUTES = 15;
+const RECENT_PROBLEM_MAX_AGE_MS =
+  RECENT_PROBLEM_MAX_AGE_MINUTES * 60 * 1000;
 
 function getProblemFromTab(tab) {
   const url = tab?.url;
+
   if (!url?.startsWith("https://leetcode.com/problems/")) {
     return null;
   }
@@ -41,144 +44,156 @@ function getProblemFromTab(tab) {
   }
 }
 
-async function rememberProblemTab(tab) {
+async function getRecentProblemVisits() {
+  const stored = await chrome.storage.local.get(RECENT_PROBLEM_PAGES_KEY);
+  return Array.isArray(stored[RECENT_PROBLEM_PAGES_KEY])
+    ? stored[RECENT_PROBLEM_PAGES_KEY]
+    : [];
+}
+
+async function setRecentProblemVisits(recent) {
+  await chrome.storage.local.set({
+    [RECENT_PROBLEM_PAGES_KEY]: recent,
+  });
+}
+
+async function rememberCurrentVisit(tab) {
   const problem = getProblemFromTab(tab);
+
   if (!problem || typeof tab.id !== "number") {
     return;
   }
 
-  const stored = await chrome.storage.local.get(RECENT_PROBLEM_PAGES_KEY);
-  const recent = Array.isArray(stored[RECENT_PROBLEM_PAGES_KEY])
-    ? stored[RECENT_PROBLEM_PAGES_KEY]
-    : [];
+  try {
+    const window = await chrome.windows.get(tab.windowId);
+
+    // A problem counts as "visited" only when its tab is the visible
+    // active tab in the focused browser window.
+    if (!tab.active || !window.focused) {
+      return;
+    }
+  } catch {
+    return;
+  }
+
+  const now = Date.now();
+  const recent = await getRecentProblemVisits();
 
   const next = [
     {
       tabId: tab.id,
       windowId: tab.windowId,
       slug: problem.slug,
-      title: problem.title,
-      lastVisitedAt: Date.now(),
+      lastVisitedAt: now,
     },
     ...recent.filter((entry) => entry?.tabId !== tab.id),
-  ].slice(0, MAX_RECENT_PROBLEM_PAGES);
+  ];
 
-  await chrome.storage.local.set({
-    [RECENT_PROBLEM_PAGES_KEY]: next,
-  });
+  await setRecentProblemVisits(next);
 }
 
-async function removeProblemTab(tabId) {
-  const stored = await chrome.storage.local.get(RECENT_PROBLEM_PAGES_KEY);
-  const recent = Array.isArray(stored[RECENT_PROBLEM_PAGES_KEY])
-    ? stored[RECENT_PROBLEM_PAGES_KEY]
-    : [];
-
-  const next = recent.filter((entry) => entry?.tabId !== tabId);
-
-  if (next.length !== recent.length) {
-    await chrome.storage.local.set({
-      [RECENT_PROBLEM_PAGES_KEY]: next,
-    });
-  }
-}
-
-async function rememberActiveTabInWindow(windowId) {
+async function rememberFocusedProblemTab(windowId) {
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
     return;
   }
 
   try {
-    const tabs = await chrome.tabs.query({
-      active: true,
-      windowId,
-    });
+    const window = await chrome.windows.get(windowId, { populate: true });
 
-    if (tabs[0]) {
-      await rememberProblemTab(tabs[0]);
+    if (!window.focused) {
+      return;
+    }
+
+    const activeTab = window.tabs?.find((tab) => tab.active);
+    if (activeTab) {
+      await rememberCurrentVisit(activeTab);
     }
   } catch {
     // Ignore transient window/tab changes.
   }
 }
 
-async function getLastVisitedOpenProblem() {
-  const stored = await chrome.storage.local.get(RECENT_PROBLEM_PAGES_KEY);
-  const recent = Array.isArray(stored[RECENT_PROBLEM_PAGES_KEY])
-    ? stored[RECENT_PROBLEM_PAGES_KEY]
-    : [];
+async function pruneRecentProblemVisits(openTabs) {
+  const recent = await getRecentProblemVisits();
+  const openTabIds = new Set(
+    openTabs
+      .map((tab) => tab.id)
+      .filter((tabId) => typeof tabId === "number"),
+  );
 
-  const validEntries = [];
-  let firstOpenProblem = null;
+  const now = Date.now();
+  const next = recent.filter(
+    (entry) =>
+      typeof entry?.tabId === "number" &&
+      typeof entry?.lastVisitedAt === "number" &&
+      openTabIds.has(entry.tabId) &&
+      now - entry.lastVisitedAt <= RECENT_PROBLEM_MAX_AGE_MS,
+  );
+
+  if (next.length !== recent.length) {
+    await setRecentProblemVisits(next);
+  }
+
+  return next;
+}
+
+async function getLastVisitedOpenProblem() {
+  const openTabs = await chrome.tabs.query({});
+  const problemTabs = openTabs
+    .map((tab) => ({
+      tab,
+      problem: getProblemFromTab(tab),
+    }))
+    .filter((entry) => entry.problem);
+
+  if (problemTabs.length === 0) {
+    return null;
+  }
+
+  const recent = await pruneRecentProblemVisits(openTabs);
+  const visitByTabId = new Map();
 
   for (const entry of recent) {
-    if (typeof entry?.tabId !== "number") {
+    if (
+      typeof entry?.tabId === "number" &&
+      typeof entry?.lastVisitedAt === "number"
+    ) {
+      visitByTabId.set(entry.tabId, entry);
+    }
+  }
+
+  const now = Date.now();
+  const candidates = [];
+
+  for (const { tab, problem } of problemTabs) {
+    const visit = visitByTabId.get(tab.id);
+
+    // A tab ID can be reused. Only trust the stored timestamp when it
+    // still refers to the same problem slug and window.
+    if (
+      !visit ||
+      visit.slug !== problem.slug ||
+      visit.windowId !== tab.windowId
+    ) {
       continue;
     }
 
-    try {
-      const tab = await chrome.tabs.get(entry.tabId);
-      const problem = getProblemFromTab(tab);
+    const age = now - visit.lastVisitedAt;
 
-      if (!problem) {
-        continue;
-      }
-
-      validEntries.push({
-        tabId: tab.id,
-        windowId: tab.windowId,
-        slug: problem.slug,
-        title: problem.title,
-        lastVisitedAt: entry.lastVisitedAt || 0,
-      });
-
-      if (!firstOpenProblem) {
-        firstOpenProblem = {
-          tab,
-          problem,
-        };
-      }
-    } catch {
-      // The tab was closed or is no longer accessible.
+    if (age < 0 || age > RECENT_PROBLEM_MAX_AGE_MS) {
+      continue;
     }
-  }
 
-  if (validEntries.length !== recent.length) {
-    await chrome.storage.local.set({
-      [RECENT_PROBLEM_PAGES_KEY]: validEntries,
+    candidates.push({
+      tab,
+      problem,
+      lastVisitedAt: visit.lastVisitedAt,
     });
   }
 
-  return firstOpenProblem;
-}
+  candidates.sort((a, b) => b.lastVisitedAt - a.lastVisitedAt);
 
-async function getProblemDetails(tab, problem) {
-  const result = {
-    slug: problem.slug,
-    title: problem.title,
-    tags: [],
-  };
-
-  if (!tab?.id) {
-    return result;
-  }
-
-  try {
-    const details = await chrome.tabs.sendMessage(tab.id, {
-      type: "getCurrentProblemDetails",
-    });
-
-    if (details?.ok && details.problem) {
-      result.title = details.problem.title || result.title;
-      result.tags = Array.isArray(details.problem.tags)
-        ? details.problem.tags
-        : [];
-    }
-  } catch {
-    // Tags are optional; the heartbeat can still be sent.
-  }
-
-  return result;
+  return candidates[0] || null;
 }
 
 async function sendHeartbeat() {
@@ -222,15 +237,17 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onStartup.addListener(() => {
   ensureHeartbeatAlarm().catch(() => {});
-  chrome.windows.getLastFocused({ populate: false })
-    .then((window) => rememberActiveTabInWindow(window.id))
+  chrome.windows.getLastFocused({ populate: true })
+    .then((window) => rememberFocusedProblemTab(window.id))
     .catch(() => {});
 });
 
-chrome.tabs.onActivated.addListener(({ tabId }) => {
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
   chrome.tabs.get(tabId)
-    .then((tab) => rememberProblemTab(tab))
+    .then((tab) => rememberCurrentVisit(tab))
     .catch(() => {});
+
+  rememberFocusedProblemTab(windowId).catch(() => {});
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
@@ -238,16 +255,21 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     tab.active &&
     (changeInfo.url || changeInfo.status === "complete")
   ) {
-    rememberProblemTab(tab).catch(() => {});
+    rememberCurrentVisit(tab).catch(() => {});
   }
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => {
-  removeProblemTab(tabId).catch(() => {});
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const recent = await getRecentProblemVisits();
+  const next = recent.filter((entry) => entry?.tabId !== tabId);
+
+  if (next.length !== recent.length) {
+    setRecentProblemVisits(next).catch(() => {});
+  }
 });
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
-  rememberActiveTabInWindow(windowId).catch(() => {});
+  rememberFocusedProblemTab(windowId).catch(() => {});
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {

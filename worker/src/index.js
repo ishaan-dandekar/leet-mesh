@@ -512,6 +512,9 @@ async function upsertActivityPanel(channelId, guildId, env) {
     content,
     allowed_mentions: {
       parse: [],
+      users: [],
+      roles: [],
+      replied_user: false,
     },
   });
 
@@ -610,6 +613,9 @@ async function refreshActivityPanels(env) {
             content,
             allowed_mentions: {
               parse: [],
+              users: [],
+              roles: [],
+              replied_user: false,
             },
           }),
         },

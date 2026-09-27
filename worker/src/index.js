@@ -779,12 +779,8 @@ async function handleDiscordInteraction(request, env, ctx) {
 }
 
 export default {
-  async scheduled(controller, env, ctx) {
-    ctx.waitUntil(
-      refreshActivityPanels(env).catch((error) => {
-        console.error("LeetMesh activity panel cron error:", error);
-      }),
-    );
+  async scheduled(_controller, env) {
+    await refreshActivityPanels(env);
   },
 
   async fetch(request, env, ctx) {

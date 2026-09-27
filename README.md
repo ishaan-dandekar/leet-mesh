@@ -132,3 +132,13 @@ The backend does not receive solution code or keystrokes. Presence is considered
 ## Activity problem tags
 
 Live activity also records the LeetCode topic tags returned by the problem page and includes them in **/activity** when available. LeetCode's GraphQL question data exposes `topicTags` for a problem.
+
+## About
+
+LeetMesh is a community project built for use within the college Discord community.
+
+Built by **Ishaan Dandekar**.
+
+- [GitHub](https://github.com/ishaan-dandekar)
+- [LinkedIn](https://www.linkedin.com/in/ishaan-dandekar/)
+- [LeetMesh repository](https://github.com/ishaan-dandekar/leet-mesh)

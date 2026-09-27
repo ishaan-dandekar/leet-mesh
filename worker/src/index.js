@@ -485,7 +485,9 @@ async function getActivityPanelContent(env) {
     let truncated = false;
     for (const group of groups.values()) {
       const tagText = group.tags.length ? ` · ${group.tags.join(", ")}` : "";
-      const line = `**${group.title}**${tagText} — ${group.users.join(", ")}`;
+      const problemLink =
+        `[**${group.title}**](https://leetcode.com/problems/${group.slug}/)`;
+      const line = `${problemLink}${tagText} — ${group.users.join(", ")}`;
 
       if (lines.join("\n").length + line.length + 2 > 1880) {
         truncated = true;

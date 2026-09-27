@@ -103,7 +103,9 @@ function privacyPolicyResponse() {
       This data is used only to provide LeetMesh's core features:
       linking a LeetCode account to Discord, authenticating extension requests,
       recording recent LeetCode activity, grouping users by problem and topic,
-      and updating the LeetMesh activity panel in Discord.
+      updating the LeetMesh activity panel in Discord, and providing the linked
+      Discord-to-LeetCode identity mapping to an authorized community bot when
+      that integration is enabled.
     </p>
 
     <h2>What we do not collect</h2>
@@ -126,8 +128,12 @@ function privacyPolicyResponse() {
     <h2>Data sharing</h2>
     <p>
       LeetMesh does not sell user data. Data is transmitted to the LeetMesh
-      backend and Discord only as necessary to provide the product's core
-      account-linking and community-activity features.
+      backend and Discord as necessary to provide the product's core
+      account-linking and community-activity features. When enabled by the
+      project owner, the Discord user ID and linked LeetCode username may also
+      be provided to an authorized community bot through a protected,
+      read-only integration so that the bot can provide community features
+      such as leaderboards.
     </p>
 
     <h2>Data retention and deletion</h2>

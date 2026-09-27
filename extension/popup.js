@@ -39,6 +39,7 @@ async function detectProblem() {
 
   if (!tab?.url?.startsWith("https://leetcode.com/problems/")) {
     linkedProblemEl.textContent = "Open a LeetCode problem page.";
+    problemEl.textContent = "Open a LeetCode problem page.";
     return;
   }
 
@@ -46,11 +47,15 @@ async function detectProblem() {
 
   if (!match) {
     linkedProblemEl.textContent = "Open a LeetCode problem page.";
+    problemEl.textContent = "Open a LeetCode problem page.";
     return;
   }
 
-  linkedProblemEl.textContent =
+  const title =
     tab.title?.replace(/\s*-\s*LeetCode.*$/i, "").trim() || match[1];
+
+  linkedProblemEl.textContent = title;
+  problemEl.textContent = title;
 }
 
 async function detectUser() {

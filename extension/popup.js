@@ -172,7 +172,11 @@ async function claimLink() {
 
     linkToken = body.linkToken;
     codeInput.value = "";
-    setStatus("Linked successfully as " + detectedUsername + ".");
+    setStatus(
+      body.restored
+        ? "Existing link restored as " + detectedUsername + "."
+        : "Linked successfully as " + detectedUsername + ".",
+    );
     showLinked(detectedUsername);
   } catch (error) {
     setStatus(error instanceof Error ? error.message : "Linking failed.");

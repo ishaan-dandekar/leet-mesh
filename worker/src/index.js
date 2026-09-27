@@ -34,6 +34,140 @@ const deferredEphemeralResponse = () =>
     },
   });
 
+function privacyPolicyResponse() {
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LeetMesh Privacy Policy</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 40px 20px;
+      background: #111318;
+      color: #f4f5f7;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.6;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+    h1, h2 {
+      line-height: 1.25;
+    }
+    h1 {
+      margin-bottom: 8px;
+    }
+    h2 {
+      margin-top: 32px;
+    }
+    a {
+      color: #8fa1ff;
+    }
+    .muted {
+      color: #aeb4c2;
+    }
+    code {
+      background: #1b1f27;
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>LeetMesh Privacy Policy</h1>
+    <p class="muted">Last updated: September 27, 2026</p>
+
+    <p>
+      LeetMesh is a Discord-integrated companion for LeetCode communities.
+      This policy explains what data the LeetMesh browser extension and backend
+      handle and why.
+    </p>
+
+    <h2>Data we handle</h2>
+    <p>LeetMesh may handle the following information:</p>
+    <ul>
+      <li><strong>LeetCode account information:</strong> your LeetCode username as reported by the signed-in LeetCode page.</li>
+      <li><strong>Discord account information:</strong> your Discord user ID used to maintain the Discord-to-LeetCode account link.</li>
+      <li><strong>LeetCode activity:</strong> the slug, title, topic tags, and timestamp of a recently visited LeetCode problem.</li>
+      <li><strong>Link authentication data:</strong> a generated link token is stored locally by the extension; the backend stores only a SHA-256 hash of that token.</li>
+      <li><strong>Activity panel metadata:</strong> Discord channel, guild, and message IDs needed to maintain the persistent activity panel.</li>
+    </ul>
+
+    <h2>How we use this data</h2>
+    <p>
+      This data is used only to provide LeetMesh's core features:
+      linking a LeetCode account to Discord, authenticating extension requests,
+      recording recent LeetCode activity, grouping users by problem and topic,
+      and updating the LeetMesh activity panel in Discord.
+    </p>
+
+    <h2>What we do not collect</h2>
+    <p>
+      LeetMesh does not collect or transmit your LeetCode password, LeetCode
+      session cookies, solution code, keystrokes, or general browsing history.
+      The extension only tracks LeetCode problem-page visits needed for its
+      activity feature.
+    </p>
+
+    <h2>Storage and service providers</h2>
+    <p>
+      Extension data is stored locally using Chrome extension storage.
+      Backend data is stored in Cloudflare Workers and Cloudflare D1.
+      Discord is used to provide the community interface and activity panel.
+      LeetCode is accessed from the browser to read the signed-in username and
+      problem metadata required by the extension.
+    </p>
+
+    <h2>Data sharing</h2>
+    <p>
+      LeetMesh does not sell user data. Data is transmitted to the LeetMesh
+      backend and Discord only as necessary to provide the product's core
+      account-linking and community-activity features.
+    </p>
+
+    <h2>Data retention and deletion</h2>
+    <p>
+      Recent activity is stored with a timestamp and is considered active only
+      for a short period. Users can unlink their account from the LeetMesh
+      extension, which removes the Discord-to-LeetCode mapping, link tokens,
+      link codes, and current activity record associated with that link.
+    </p>
+
+    <h2>Security</h2>
+    <p>
+      Requests between the extension and backend use HTTPS. The raw link token
+      is not stored in the backend database; only its SHA-256 hash is stored.
+      Discord interaction requests are signature-verified by the backend.
+    </p>
+
+    <h2>Contact</h2>
+    <p>
+      For privacy questions or requests, contact the LeetMesh project through
+      the project's GitHub repository:
+      <a href="https://github.com/ishaan-dandekar/leet-mesh/issues">GitHub issues</a>.
+    </p>
+
+    <h2>Changes to this policy</h2>
+    <p>
+      This policy may be updated when LeetMesh's data handling changes.
+      The latest version will be published at this URL.
+    </p>
+  </main>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+    },
+  });
+}
+
 async function deleteOriginalInteractionResponse(interaction, env) {
   const applicationId = env.DISCORD_APPLICATION_ID;
 
@@ -907,6 +1041,10 @@ export default {
         name: "LeetMesh API",
         status: "ok",
       });
+    }
+
+    if (request.method === "GET" && url.pathname === "/privacy") {
+      return privacyPolicyResponse();
     }
 
     if (request.method === "GET" && url.pathname === "/health") {

@@ -196,6 +196,35 @@ async function getLastVisitedOpenProblem() {
   return candidates[0] || null;
 }
 
+async function getProblemDetails(tab, problem) {
+  const result = {
+    slug: problem.slug,
+    title: problem.title,
+    tags: [],
+  };
+
+  if (!tab?.id) {
+    return result;
+  }
+
+  try {
+    const details = await chrome.tabs.sendMessage(tab.id, {
+      type: "getCurrentProblemDetails",
+    });
+
+    if (details?.ok && details.problem) {
+      result.title = details.problem.title || result.title;
+      result.tags = Array.isArray(details.problem.tags)
+        ? details.problem.tags
+        : [];
+    }
+  } catch {
+    // Tags are optional; the heartbeat can still be sent.
+  }
+
+  return result;
+}
+
 async function sendHeartbeat() {
   const stored = await chrome.storage.local.get([
     "linkToken",

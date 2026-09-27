@@ -13,6 +13,171 @@ async function ensureHeartbeatAlarm() {
   }
 }
 
+const RECENT_PROBLEM_PAGES_KEY = "recentProblemPages";
+const MAX_RECENT_PROBLEM_PAGES = 20;
+
+function getProblemFromTab(tab) {
+  const url = tab?.url;
+  if (!url?.startsWith("https://leetcode.com/problems/")) {
+    return null;
+  }
+
+  try {
+    const parsedUrl = new URL(url);
+    const match = parsedUrl.pathname.match(/^\/problems\/([^/]+)/);
+
+    if (!match) {
+      return null;
+    }
+
+    return {
+      slug: match[1],
+      title:
+        tab.title?.replace(/\s*-\s*LeetCode.*$/i, "").trim() ||
+        match[1],
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function rememberProblemTab(tab) {
+  const problem = getProblemFromTab(tab);
+  if (!problem || typeof tab.id !== "number") {
+    return;
+  }
+
+  const stored = await chrome.storage.local.get(RECENT_PROBLEM_PAGES_KEY);
+  const recent = Array.isArray(stored[RECENT_PROBLEM_PAGES_KEY])
+    ? stored[RECENT_PROBLEM_PAGES_KEY]
+    : [];
+
+  const next = [
+    {
+      tabId: tab.id,
+      windowId: tab.windowId,
+      slug: problem.slug,
+      title: problem.title,
+      lastVisitedAt: Date.now(),
+    },
+    ...recent.filter((entry) => entry?.tabId !== tab.id),
+  ].slice(0, MAX_RECENT_PROBLEM_PAGES);
+
+  await chrome.storage.local.set({
+    [RECENT_PROBLEM_PAGES_KEY]: next,
+  });
+}
+
+async function removeProblemTab(tabId) {
+  const stored = await chrome.storage.local.get(RECENT_PROBLEM_PAGES_KEY);
+  const recent = Array.isArray(stored[RECENT_PROBLEM_PAGES_KEY])
+    ? stored[RECENT_PROBLEM_PAGES_KEY]
+    : [];
+
+  const next = recent.filter((entry) => entry?.tabId !== tabId);
+
+  if (next.length !== recent.length) {
+    await chrome.storage.local.set({
+      [RECENT_PROBLEM_PAGES_KEY]: next,
+    });
+  }
+}
+
+async function rememberActiveTabInWindow(windowId) {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) {
+    return;
+  }
+
+  try {
+    const tabs = await chrome.tabs.query({
+      active: true,
+      windowId,
+    });
+
+    if (tabs[0]) {
+      await rememberProblemTab(tabs[0]);
+    }
+  } catch {
+    // Ignore transient window/tab changes.
+  }
+}
+
+async function getLastVisitedOpenProblem() {
+  const stored = await chrome.storage.local.get(RECENT_PROBLEM_PAGES_KEY);
+  const recent = Array.isArray(stored[RECENT_PROBLEM_PAGES_KEY])
+    ? stored[RECENT_PROBLEM_PAGES_KEY]
+    : [];
+
+  const validEntries = [];
+
+  for (const entry of recent) {
+    if (typeof entry?.tabId !== "number") {
+      continue;
+    }
+
+    try {
+      const tab = await chrome.tabs.get(entry.tabId);
+      const problem = getProblemFromTab(tab);
+
+      if (!problem) {
+        continue;
+      }
+
+      validEntries.push({
+        tabId: tab.id,
+        windowId: tab.windowId,
+        slug: problem.slug,
+        title: problem.title,
+        lastVisitedAt: entry.lastVisitedAt || 0,
+      });
+
+      return {
+        tab,
+        problem,
+      };
+    } catch {
+      // The tab was closed or is no longer accessible.
+    }
+  }
+
+  if (validEntries.length !== recent.length) {
+    await chrome.storage.local.set({
+      [RECENT_PROBLEM_PAGES_KEY]: validEntries,
+    });
+  }
+
+  return null;
+}
+
+async function getProblemDetails(tab, problem) {
+  const result = {
+    slug: problem.slug,
+    title: problem.title,
+    tags: [],
+  };
+
+  if (!tab?.id) {
+    return result;
+  }
+
+  try {
+    const details = await chrome.tabs.sendMessage(tab.id, {
+      type: "getCurrentProblemDetails",
+    });
+
+    if (details?.ok && details.problem) {
+      result.title = details.problem.title || result.title;
+      result.tags = Array.isArray(details.problem.tags)
+        ? details.problem.tags
+        : [];
+    }
+  } catch {
+    // Tags are optional; the heartbeat can still be sent.
+  }
+
+  return result;
+}
+
 async function sendHeartbeat() {
   const stored = await chrome.storage.local.get([
     "linkToken",
@@ -23,43 +188,12 @@ async function sendHeartbeat() {
     return;
   }
 
-  const tabs = await chrome.tabs.query({
-    active: true,
-    lastFocusedWindow: true,
-  });
-
-  const tab = tabs[0];
-
-  if (!tab?.id || !tab.url?.startsWith("https://leetcode.com/problems/")) {
+  const lastVisited = await getLastVisitedOpenProblem();
+  if (!lastVisited) {
     return;
   }
 
-  const match = new URL(tab.url).pathname.match(/^\/problems\/([^/]+)/);
-
-  if (!match) {
-    return;
-  }
-
-  const problem = {
-    slug: match[1],
-    title: tab.title?.replace(/\s*-\s*LeetCode.*$/i, "").trim() || match[1],
-    tags: [],
-  };
-
-  try {
-    const details = await chrome.tabs.sendMessage(tab.id, {
-      type: "getCurrentProblemDetails",
-    });
-
-    if (details?.ok && details.problem) {
-      problem.title = details.problem.title || problem.title;
-      problem.tags = Array.isArray(details.problem.tags)
-        ? details.problem.tags
-        : [];
-    }
-  } catch {
-    // Tags are optional; the heartbeat can still be sent.
-  }
+  const problem = await getProblemDetails(lastVisited.tab, lastVisited.problem);
 
   try {
     await fetch(WORKER_URL + "/api/activity/heartbeat", {
@@ -85,6 +219,29 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onStartup.addListener(() => {
   ensureHeartbeatAlarm().catch(() => {});
+  chrome.windows.getLastFocused({ populate: false })
+    .then((window) => rememberActiveTabInWindow(window.id))
+    .catch(() => {});
+});
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  chrome.tabs.get(tabId)
+    .then((tab) => rememberProblemTab(tab))
+    .catch(() => {});
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.url || changeInfo.status === "complete") {
+    rememberProblemTab(tab).catch(() => {});
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  removeProblemTab(tabId).catch(() => {});
+});
+
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  rememberActiveTabInWindow(windowId).catch(() => {});
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {

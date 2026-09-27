@@ -561,6 +561,10 @@ async function handleActivityHeartbeat(request, env) {
   }
 
   const linkToken = typeof body.linkToken === "string" ? body.linkToken.trim() : "";
+  const leetcodeUsername =
+    typeof body.leetcodeUsername === "string"
+      ? body.leetcodeUsername.trim()
+      : "";
   const problemSlug = typeof body.problemSlug === "string" ? body.problemSlug.trim() : "";
   const problemTitle = typeof body.problemTitle === "string" ? body.problemTitle.trim() : "";
   const problemTags = Array.isArray(body.problemTags)
@@ -572,6 +576,10 @@ async function handleActivityHeartbeat(request, env) {
 
   if (!/^[0-9a-f]{64}$/i.test(linkToken)) {
     return json({ ok: false, error: "Invalid link session." }, 401);
+  }
+
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(leetcodeUsername)) {
+    return json({ ok: false, error: "Invalid LeetCode username." }, 400);
   }
 
   if (!/^[a-z0-9-]{1,120}$/.test(problemSlug)) {
@@ -599,6 +607,27 @@ async function handleActivityHeartbeat(request, env) {
     return json({ ok: false, error: "Your account is no longer linked." }, 401);
   }
 
+  if (user.leetcode_username !== leetcodeUsername) {
+    const usernameOwner = await env.DB.prepare(
+      "SELECT discord_user_id FROM users WHERE leetcode_username = ?1 AND discord_user_id != ?2",
+    ).bind(leetcodeUsername, tokenRow.discord_user_id).first();
+
+    if (usernameOwner) {
+      return json({
+        ok: false,
+        error: "That LeetCode username is already linked to another Discord account.",
+      }, 409);
+    }
+
+    await env.DB.prepare(
+      "UPDATE users SET leetcode_username = ?1, updated_at = ?2 WHERE discord_user_id = ?3",
+    ).bind(
+      leetcodeUsername,
+      Math.floor(Date.now() / 1000),
+      tokenRow.discord_user_id,
+    ).run();
+  }
+
   const now = Math.floor(Date.now() / 1000);
   await env.DB.prepare(
     `INSERT INTO activity (discord_user_id, leetcode_username, problem_slug, problem_title, problem_tags, last_seen)
@@ -611,14 +640,18 @@ async function handleActivityHeartbeat(request, env) {
        last_seen = excluded.last_seen`,
   ).bind(
     tokenRow.discord_user_id,
-    user.leetcode_username,
+    leetcodeUsername,
     problemSlug,
     problemTitle,
     JSON.stringify(problemTags),
     now,
   ).run();
 
-  return json({ ok: true, lastSeen: now });
+  return json({
+    ok: true,
+    lastSeen: now,
+    leetcodeUsername,
+  });
 }
 async function getActivityPanelContent(env) {
   if (!env.DB) {

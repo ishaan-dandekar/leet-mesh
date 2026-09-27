@@ -439,7 +439,7 @@ async function handleActivityHeartbeat(request, env) {
 }
 async function getActivityPanelContent(env) {
   if (!env.DB) {
-    return "**LeetMesh Activity**\\n\\nLeetMesh database is not configured yet.";
+    return "**LeetMesh Activity**\n\nLeetMesh database is not configured yet.";
   }
 
   const cutoff = Math.floor(Date.now() / 1000) - ACTIVITY_ACTIVE_WINDOW_SECONDS;
@@ -487,7 +487,7 @@ async function getActivityPanelContent(env) {
       const tagText = group.tags.length ? ` · ${group.tags.join(", ")}` : "";
       const line = `**${group.title}**${tagText} — ${group.users.join(", ")}`;
 
-      if (lines.join("\\n").length + line.length + 2 > 1880) {
+      if (lines.join("\n").length + line.length + 2 > 1880) {
         truncated = true;
         break;
       }
@@ -501,7 +501,7 @@ async function getActivityPanelContent(env) {
   }
 
   lines.push("", `Last updated: <t:${now}:R>`);
-  return lines.join("\\n");
+  return lines.join("\n");
 }
 
 async function discordBotRequest(env, path, options = {}) {

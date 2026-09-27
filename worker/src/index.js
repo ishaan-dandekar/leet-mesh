@@ -473,6 +473,7 @@ async function getActivityPanelContent(env) {
         } catch {}
 
         groups.set(row.problem_slug, {
+          slug: row.problem_slug,
           title: row.problem_title,
           tags: tags.map((tag) => tag.name).filter(Boolean),
           users: [],

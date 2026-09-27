@@ -710,17 +710,18 @@ async function getActivityPanelContent(env) {
 
     let truncated = false;
     for (const group of groups.values()) {
-      const tagText = group.tags.length ? ` · ${group.tags.join(", ")}` : "";
       const problemLink =
         `[**${group.title}**](https://leetcode.com/problems/${group.slug}/)`;
-      const line = `${problemLink}${tagText} — ${group.users.join(", ")}`;
+      const tagLine = group.tags.length ? group.tags.join(" · ") : "";
+      const userLine = group.users.join(" | ");
+      const block = [problemLink, tagLine, userLine].filter(Boolean).join("\n");
 
-      if (lines.join("\n").length + line.length + 2 > 1880) {
+      if (lines.join("\n").length + block.length + 3 > 1880) {
         truncated = true;
         break;
       }
 
-      lines.push(line);
+      lines.push(block, "");
     }
 
     if (truncated) {

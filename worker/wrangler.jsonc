@@ -23,7 +23,8 @@
   },
   "secrets": {
     "required": [
-      "DISCORD_BOT_TOKEN"
+      "DISCORD_BOT_TOKEN",
+      "IDENTITY_API_SECRET"
     ]
   }
 }

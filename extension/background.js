@@ -301,6 +301,7 @@ async function sendHeartbeat() {
         },
         body: JSON.stringify({
           linkToken: stored.linkToken,
+          leetcodeUsername: stored.leetcodeUsername,
           problemSlug: problem.slug,
           problemTitle: problem.title,
           problemTags: problem.tags,
@@ -322,6 +323,14 @@ async function sendHeartbeat() {
           "linkedAt",
         ]);
       }
+      return;
+    }
+
+    const body = await response.json();
+    if (body?.ok && body.leetcodeUsername) {
+      await chrome.storage.local.set({
+        leetcodeUsername: body.leetcodeUsername,
+      });
     }
   } catch {
     // Ignore transient network/navigation failures.

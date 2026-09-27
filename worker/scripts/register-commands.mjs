@@ -14,7 +14,7 @@ const guildId = process.env.DISCORD_GUILD_ID;
 const commands = [
   {
     name: "link",
-    description: "Link your LeetCode account to your Discord account",
+    description: "Post the LeetCode account linking panel",
   },
   {
     name: "activity",

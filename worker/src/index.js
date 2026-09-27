@@ -151,11 +151,19 @@ function privacyPolicyResponse() {
       Discord interaction requests are signature-verified by the backend.
     </p>
 
-    <h2>Contact</h2>
+    <h2>Project and contact</h2>
+    <p>
+      LeetMesh is a community project built for use within the college Discord community.
+      It is developed and maintained by <strong>Ishaan Dandekar</strong>.
+    </p>
+    <p>
+      <a href="https://github.com/ishaan-dandekar">GitHub</a> ·
+      <a href="https://www.linkedin.com/in/ishaan-dandekar/">LinkedIn</a> ·
+      <a href="https://github.com/ishaan-dandekar/leet-mesh">LeetMesh repository</a>
+    </p>
     <p>
       For privacy questions or requests, contact the LeetMesh project through
-      the project's GitHub repository:
-      <a href="https://github.com/ishaan-dandekar/leet-mesh/issues">GitHub issues</a>.
+      the project's <a href="https://github.com/ishaan-dandekar/leet-mesh/issues">GitHub issues</a>.
     </p>
 
     <h2>Changes to this policy</h2>

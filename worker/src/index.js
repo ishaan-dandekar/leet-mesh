@@ -305,20 +305,14 @@ async function verifyDiscordRequest(request, publicKeyHex, rawBody) {
   );
 }
 
-async function buildLinkResponse(interaction, env) {
+async function generateLinkCode(interaction, env) {
   if (!env.DB) {
-    await editOriginalInteractionResponse(interaction, env, {
-      content: "LeetMesh is connected, but its database is not configured yet.",
-    });
-    return;
+    return { error: "LeetMesh is connected, but its database is not configured yet." };
   }
 
   const discordUserId = interaction.member?.user?.id ?? interaction.user?.id;
   if (!discordUserId) {
-    await editOriginalInteractionResponse(interaction, env, {
-      content: "I could not determine your Discord user ID.",
-    });
-    return;
+    return { error: "I could not determine your Discord user ID." };
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -342,23 +336,36 @@ async function buildLinkResponse(interaction, env) {
   }
 
   if (!code) {
-    await editOriginalInteractionResponse(interaction, env, {
-      content: "I could not generate a unique link code. Please try again.",
-    });
-    return;
+    return { error: "I could not generate a unique link code. Please try again." };
   }
 
-  await editOriginalInteractionResponse(interaction, env, {
-    content: [
-      "**LeetMesh account linking**",
-      "",
-      "Your one-time code is **`" + code + "`**.",
-      "It expires in **10 minutes**.",
-      "",
-      "Open the LeetMesh extension on a signed-in LeetCode problem page and enter this code.",
-      "",
-      "Unlinking is handled from the **LeetMesh extension**.",
-    ].join("\n"),
+  return { code };
+}
+
+function buildLinkCodeModal(code) {
+  return json({
+    type: 9,
+    data: {
+      custom_id: "leetmesh:link_code_modal",
+      title: "LeetMesh Link Code",
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 4,
+              custom_id: "link_code",
+              style: 1,
+              label: "Your one-time code",
+              value: code,
+              min_length: 8,
+              max_length: 8,
+              required: true,
+            },
+          ],
+        },
+      ],
+    },
   });
 }
 
@@ -1119,13 +1126,18 @@ async function handleDiscordInteraction(request, env, ctx) {
 
   if (interaction.type === 3) {
     if (interaction.data?.custom_id === "leetmesh:generate_link") {
-      ctx.waitUntil(
-        buildLinkResponse(interaction, env).catch((error) => {
-          console.error("LeetMesh link button error:", error);
-        }),
-      );
+      try {
+        const result = await generateLinkCode(interaction, env);
 
-      return deferredEphemeralResponse();
+        if (result.error) {
+          return ephemeralMessage(result.error);
+        }
+
+        return buildLinkCodeModal(result.code);
+      } catch (error) {
+        console.error("LeetMesh link button error:", error);
+        return ephemeralMessage("I could not generate your link code. Please try again.");
+      }
     }
 
     return ephemeralMessage("That LeetMesh button is not implemented yet.");

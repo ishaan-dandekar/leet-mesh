@@ -11,9 +11,15 @@
     "https://leetcode.com/*",
     "https://leetmesh.ishaan-dandekar.workers.dev/*"
   ],
+  "icons": {
+    "128": "icons/icon-128.png"
+  },
   "action": {
     "default_title": "LeetMesh",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icons/icon-128.png"
+    }
   },
   "content_scripts": [
     {

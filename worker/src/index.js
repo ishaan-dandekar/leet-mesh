@@ -56,14 +56,21 @@ async function editOriginalInteractionResponse(interaction, env, body) {
     },
   );
 
+  const responseBody = await response.text();
+
   if (!response.ok) {
-    const responseBody = await response.text();
     throw new Error(
       "Discord response edit failed: " +
         response.status +
         " " +
         responseBody,
     );
+  }
+
+  try {
+    return responseBody ? JSON.parse(responseBody) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -566,7 +573,59 @@ async function upsertActivityPanel(channelId, guildId, env) {
   return { created: true, messageId };
 }
 
-async function buildActivityResponse(interaction, env) {
+async function activityPanelExists(channelId, env) {
+  if (!env.DB || !channelId) {
+    return false;
+  }
+
+  const panel = await env.DB.prepare(
+    "SELECT message_id FROM activity_panels WHERE channel_id = ?1",
+  ).bind(channelId).first();
+
+  return Boolean(panel);
+}
+
+async function createActivityPanelFromInteraction(interaction, env) {
+  if (!env.DB) {
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "LeetMesh database is not configured yet.",
+    });
+    return;
+  }
+
+  const content = await getActivityPanelContent(env);
+  const message = await editOriginalInteractionResponse(interaction, env, {
+    content,
+    allowed_mentions: {
+      parse: [],
+      users: [],
+      roles: [],
+      replied_user: false,
+    },
+  });
+
+  const messageId = message?.id;
+  if (!messageId) {
+    throw new Error("Discord did not return the activity panel message ID");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare(
+    `INSERT INTO activity_panels (channel_id, guild_id, message_id, updated_at)
+     VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(channel_id) DO UPDATE SET
+       guild_id = excluded.guild_id,
+       message_id = excluded.message_id,
+       updated_at = excluded.updated_at`,
+  ).bind(
+    interaction.channel_id,
+    interaction.guild_id || "",
+    messageId,
+    now,
+  ).run();
+}
+
+async function buildActivityResponse(interaction, env, panelAlreadyExists) {
   const channelId = interaction.channel_id;
   if (!channelId) {
     await editOriginalInteractionResponse(interaction, env, {
@@ -576,10 +635,16 @@ async function buildActivityResponse(interaction, env) {
   }
 
   try {
+    if (!panelAlreadyExists) {
+      await createActivityPanelFromInteraction(interaction, env);
+      return;
+    }
+
     const result = await upsertActivityPanel(channelId, interaction.guild_id, env);
+
     await editOriginalInteractionResponse(interaction, env, {
       content: result.created
-        ? "Activity panel created in this channel. It will refresh automatically every 5 minutes."
+        ? "Activity panel recreated in this channel. It will refresh automatically every 5 minutes."
         : "Activity panel refreshed. It will continue refreshing automatically every 5 minutes.",
     });
   } catch (error) {
@@ -680,18 +745,31 @@ async function handleDiscordInteraction(request, env, ctx) {
     }
 
     if (commandName === "activity") {
+      let panelAlreadyExists = false;
+
+      try {
+        panelAlreadyExists = await activityPanelExists(
+          interaction.channel_id,
+          env,
+        );
+      } catch (error) {
+        console.error("LeetMesh /activity panel lookup error:", error);
+      }
+
       ctx.waitUntil(
-        buildActivityResponse(interaction, env).catch((error) => {
+        buildActivityResponse(interaction, env, panelAlreadyExists).catch((error) => {
           console.error("LeetMesh /activity background error:", error);
         }),
       );
 
-      return json({
-        type: 5,
-        data: {
-          flags: 64,
-        },
-      });
+      return panelAlreadyExists
+        ? json({
+            type: 5,
+            data: {
+              flags: 64,
+            },
+          })
+        : json({ type: 5 });
     }
 
     return ephemeralMessage("That LeetMesh command is not implemented yet.");

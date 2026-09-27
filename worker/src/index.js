@@ -362,6 +362,35 @@ async function buildLinkResponse(interaction, env) {
   });
 }
 
+const LINK_BUTTON_COMPONENT = {
+  type: 1,
+  components: [
+    {
+      type: 2,
+      style: 1,
+      label: "Generate Link Code",
+      custom_id: "leetmesh:generate_link",
+    },
+  ],
+};
+
+function buildLinkPanelResponse() {
+  return json({
+    type: 4,
+    data: {
+      content: [
+        "**Connect your LeetCode account**",
+        "",
+        "Link your LeetCode account with your Discord account using LeetMesh.",
+        "",
+        "Click the button below to generate a one-time linking code.",
+        "The code is shown only to you and expires in **10 minutes**.",
+      ].join("\n"),
+      components: [LINK_BUTTON_COMPONENT],
+    },
+  });
+}
+
 async function handleLinkClaim(request, env) {
   if (!env.DB) {
     return json({ ok: false, error: "Database is not configured." }, 500);
@@ -1072,13 +1101,7 @@ async function handleDiscordInteraction(request, env, ctx) {
     const commandName = interaction.data?.name;
 
     if (commandName === "link") {
-      ctx.waitUntil(
-        buildLinkResponse(interaction, env).catch((error) => {
-          console.error("LeetMesh /link background error:", error);
-        }),
-      );
-
-      return deferredEphemeralResponse();
+      return buildLinkPanelResponse();
     }
 
     if (commandName === "activity") {
@@ -1092,6 +1115,20 @@ async function handleDiscordInteraction(request, env, ctx) {
     }
 
     return ephemeralMessage("That LeetMesh command is not implemented yet.");
+  }
+
+  if (interaction.type === 3) {
+    if (interaction.data?.custom_id === "leetmesh:generate_link") {
+      ctx.waitUntil(
+        buildLinkResponse(interaction, env).catch((error) => {
+          console.error("LeetMesh link button error:", error);
+        }),
+      );
+
+      return deferredEphemeralResponse();
+    }
+
+    return ephemeralMessage("That LeetMesh button is not implemented yet.");
   }
 
   return json({ error: "Unsupported interaction type" }, 400);

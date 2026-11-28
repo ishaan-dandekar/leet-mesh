@@ -70,10 +70,18 @@
       text-decoration: none;
     }
     .footer a:hover { text-decoration: underline; }
+    .settings-link {
+      display: inline-block;
+      margin: 0 0 14px;
+      color: #9ba8ff;
+      font-size: 12px;
+    }
   </style>
 </head>
 <body>
   <h1>LeetMesh</h1>
+  <a class="settings-link" href="#" id="configureBackend">Configure community backend</a>
+  <p class="hint" id="backendStatus"></p>
 
   <div id="linkedView" class="hidden">
     <p>Your browser is linked to:</p>
@@ -113,6 +121,7 @@
     <div><a href="https://www.linkedin.com/in/ishaan-dandekar/" target="_blank" rel="noreferrer">LinkedIn</a> · <a href="https://github.com/ishaan-dandekar" target="_blank" rel="noreferrer">GitHub</a></div>
   </div>
 
+  <script src="backend-config.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

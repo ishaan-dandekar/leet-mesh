@@ -80,12 +80,14 @@ function privacyPolicyResponse() {
 <body>
   <main>
     <h1>LeetMesh Privacy Policy</h1>
-    <p class="muted">Last updated: September 27, 2026</p>
+    <p class="muted">Last updated: November 28, 2026</p>
 
     <p>
       LeetMesh is a Discord-integrated companion for LeetCode communities.
-      This policy explains what data the LeetMesh browser extension and backend
-      handle and why.
+      This page describes data handled by a LeetMesh deployment. The operator
+      of the Worker serving this page controls that backend and its data. If
+      it is an independently operated community deployment, the LeetMesh
+      project maintainer does not have access to it.
     </p>
 
     <h2>Data we handle</h2>
@@ -100,7 +102,7 @@ function privacyPolicyResponse() {
 
     <h2>How we use this data</h2>
     <p>
-      This data is used only to provide LeetMesh's core features:
+      The backend uses this data to provide LeetMesh's core features:
       linking a LeetCode account to Discord, authenticating extension requests,
       recording recent LeetCode activity, grouping users by problem and topic,
       updating the LeetMesh activity panel in Discord, and providing the linked
@@ -119,7 +121,8 @@ function privacyPolicyResponse() {
     <h2>Storage and service providers</h2>
     <p>
       Extension data is stored locally using Chrome extension storage.
-      Backend data is stored in Cloudflare Workers and Cloudflare D1.
+      Backend data is stored in the operator's configured hosting account,
+      such as Cloudflare Workers and Cloudflare D1.
       Discord is used to provide the community interface and activity panel.
       LeetCode is accessed from the browser to read the signed-in username and
       problem metadata required by the extension.
@@ -127,21 +130,23 @@ function privacyPolicyResponse() {
 
     <h2>Data sharing</h2>
     <p>
-      LeetMesh does not sell user data. Data is transmitted to the LeetMesh
-      backend and Discord as necessary to provide the product's core
-      account-linking and community-activity features. When enabled by the
-      project owner, the Discord user ID and linked LeetCode username may also
-      be provided to an authorized community bot through a protected,
-      read-only integration so that the bot can provide community features
-      such as leaderboards.
+      The extension sends data to the community backend configured by the
+      user, and the backend sends activity-panel content to Discord. Each
+      backend is operated by the person or organization that deployed this
+      instance. That operator controls its backend and data; the project
+      maintainer has no access to independently operated deployments.
+      If the optional identity export is enabled, the operator may provide the
+      Discord user ID and linked LeetCode username to an authorized community
+      integration.
     </p>
 
     <h2>Data retention and deletion</h2>
     <p>
       Recent activity is stored with a timestamp and is considered active only
-      for a short period. Users can unlink their account from the LeetMesh
-      extension, which removes the Discord-to-LeetCode mapping, link tokens,
-      link codes, and current activity record associated with that link.
+      for a short period. Users can unlink from the LeetMesh extension, which
+      requests removal of the Discord-to-LeetCode mapping, link tokens, link
+      codes, and current activity record associated with that link. Contact
+      the community operator for data questions or requests about its backend.
     </p>
 
     <h2>Security</h2>
@@ -153,8 +158,10 @@ function privacyPolicyResponse() {
 
     <h2>Project and contact</h2>
     <p>
-      LeetMesh is a community project built for use within the college Discord community.
-      It is developed and maintained by <strong>Ishaan Dandekar</strong>.
+      LeetMesh is open-source software maintained by
+      <strong>Ishaan Dandekar</strong>. Each community operates its own backend
+      deployment and is responsible for its configuration, data handling,
+      security, and service availability.
     </p>
     <p>
       <a href="https://github.com/ishaan-dandekar">GitHub</a> ·
@@ -162,8 +169,9 @@ function privacyPolicyResponse() {
       <a href="https://github.com/ishaan-dandekar/leet-mesh">LeetMesh repository</a>
     </p>
     <p>
-      For privacy questions or requests, contact the LeetMesh project through
-      the project's <a href="https://github.com/ishaan-dandekar/leet-mesh/issues">GitHub issues</a>.
+      For privacy questions or data requests about a deployment, contact the
+      administrator who provided its backend URL. For project questions, use
+      the <a href="https://github.com/ishaan-dandekar/leet-mesh/issues">GitHub issues</a>.
     </p>
 
     <h2>Changes to this policy</h2>

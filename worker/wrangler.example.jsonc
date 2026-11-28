@@ -1,20 +1,19 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "leetmesh",
+  "name": "leetmesh-community",
   "main": "src/index.js",
   "compatibility_date": "2026-09-26",
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "leetmesh-state",
-      "database_id": "f7f2df23-e041-4f6c-8c75-458492db9e24",
+      "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
   ],
   "vars": {
-    "DISCORD_APPLICATION_ID": "1553432330847133818",
-    "DISCORD_PUBLIC_KEY": "ee4bd702e90e78f0a3cb362ba169528a824cb68484b43d8a6729b114bc3d8a44",
-    "DISCORD_GUILD_ID": "1552958510671724605"
+    "DISCORD_APPLICATION_ID": "REPLACE_WITH_YOUR_DISCORD_APPLICATION_ID",
+    "DISCORD_PUBLIC_KEY": "REPLACE_WITH_YOUR_DISCORD_PUBLIC_KEY"
   },
   "triggers": {
     "crons": [
@@ -23,8 +22,7 @@
   },
   "secrets": {
     "required": [
-      "DISCORD_BOT_TOKEN",
-      "IDENTITY_API_SECRET"
+      "DISCORD_BOT_TOKEN"
     ]
   }
 }

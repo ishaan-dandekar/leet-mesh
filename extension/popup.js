@@ -1,5 +1,3 @@
-const WORKER_URL = "https://leetmesh.ishaan-dandekar.workers.dev";
-
 const codeInput = document.getElementById("code");
 const usernameEl = document.getElementById("username");
 const linkedUsernameEl = document.getElementById("linkedUsername");
@@ -10,9 +8,13 @@ const linkView = document.getElementById("linkView");
 const linkedView = document.getElementById("linkedView");
 const statusEl = document.getElementById("status");
 const problemEl = document.getElementById("problem");
+const backendStatusEl = document.getElementById("backendStatus");
+const configureBackendLink = document.getElementById("configureBackend");
 
 let detectedUsername = null;
 let linkToken = null;
+let configuredBackendUrl = null;
+let linkedBackendUrl = null;
 
 function setStatus(message) {
   statusEl.textContent = message;
@@ -83,7 +85,7 @@ async function detectUser() {
 
     detectedUsername = result.username;
     usernameEl.textContent = result.username;
-    linkButton.disabled = false;
+    linkButton.disabled = !configuredBackendUrl;
   } catch {
     usernameEl.textContent = "Open a LeetCode problem page first.";
   }
@@ -111,10 +113,16 @@ async function refreshView() {
     "linkToken",
   ]);
 
+  configuredBackendUrl = await LeetMeshConfig.getConfiguredBackendUrl();
+  linkedBackendUrl = (await LeetMeshConfig.getLinkedBackendUrl()) || configuredBackendUrl;
   linkToken = stored.linkToken || null;
+  backendStatusEl.textContent = configuredBackendUrl
+    ? `Community server: ${new URL(configuredBackendUrl).host}`
+    : "Set your community's backend URL in settings to link an account.";
 
-  if (stored.leetcodeUsername && linkToken) {
+  if (stored.leetcodeUsername && linkToken && linkedBackendUrl) {
     showLinked(stored.leetcodeUsername);
+    backendStatusEl.textContent = `Linked community: ${new URL(linkedBackendUrl).host}`;
     await detectProblem();
     startDynamicUpdates();
     return;
@@ -143,11 +151,17 @@ async function claimLink() {
     return;
   }
 
+  if (!configuredBackendUrl) {
+    setStatus("Configure your community backend before linking.");
+    linkButton.disabled = true;
+    return;
+  }
+
   linkButton.disabled = true;
   setStatus("Linking…");
 
   try {
-    const response = await fetch(WORKER_URL + "/api/link/claim", {
+    const response = await fetch(configuredBackendUrl + "/api/link/claim", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -167,10 +181,12 @@ async function claimLink() {
     await chrome.storage.local.set({
       leetcodeUsername: detectedUsername,
       linkToken: body.linkToken,
+      linkedBackendUrl: configuredBackendUrl,
       linkedAt: Date.now(),
     });
 
     linkToken = body.linkToken;
+    linkedBackendUrl = configuredBackendUrl;
     codeInput.value = "";
     setStatus(
       body.restored
@@ -185,11 +201,24 @@ async function claimLink() {
 }
 
 async function unlinkCurrentAccount() {
+  const unlinkBackendUrl = linkedBackendUrl || configuredBackendUrl;
+
+  if (!unlinkBackendUrl) {
+    setStatus("Set the community backend you linked to before unlinking.");
+    return;
+  }
+
   if (!linkToken) {
     setStatus("This browser link is unavailable. Run /link in Discord and link the account again.");
-    await chrome.storage.local.remove(["leetcodeUsername", "linkedAt"]);
+    await chrome.storage.local.remove(["leetcodeUsername", "linkedBackendUrl", "linkedAt"]);
     showLinking();
     await detectUser();
+    return;
+  }
+
+  const permission = LeetMeshConfig.originPermission(unlinkBackendUrl);
+  if (!(await chrome.permissions.contains({ origins: [permission] }))) {
+    setStatus("Open backend settings and save this server to grant Chrome access before unlinking.");
     return;
   }
 
@@ -197,7 +226,7 @@ async function unlinkCurrentAccount() {
   setStatus("Unlinking…");
 
   try {
-    const response = await fetch(WORKER_URL + "/api/link/unlink", {
+    const response = await fetch(unlinkBackendUrl + "/api/link/unlink", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -210,13 +239,15 @@ async function unlinkCurrentAccount() {
     if (!response.ok || !body.ok) {
       if (response.status === 401) {
         linkToken = null;
-        await chrome.storage.local.remove(["linkToken", "leetcodeUsername", "linkedAt"]);
+        linkedBackendUrl = null;
+        await chrome.storage.local.remove(["linkToken", "leetcodeUsername", "linkedBackendUrl", "linkedAt"]);
       }
       throw new Error(body?.error || "Unlinking failed.");
     }
 
     linkToken = null;
-    await chrome.storage.local.remove(["linkToken", "leetcodeUsername", "linkedAt"]);
+    linkedBackendUrl = null;
+    await chrome.storage.local.remove(["linkToken", "leetcodeUsername", "linkedBackendUrl", "linkedAt"]);
     setStatus("Unlinked " + body.leetcodeUsername + ".");
     showLinking();
     await detectUser();
@@ -228,6 +259,11 @@ async function unlinkCurrentAccount() {
 
 codeInput.addEventListener("input", () => {
   codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+});
+
+configureBackendLink.addEventListener("click", (event) => {
+  event.preventDefault();
+  chrome.runtime.openOptionsPage();
 });
 
 linkButton.addEventListener("click", claimLink);

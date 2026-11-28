@@ -1,144 +1,138 @@
 # LeetMesh
 
-LeetMesh is a Discord-integrated LeetCode community system.
+LeetMesh connects a Chromium extension to a Discord community so members can link their LeetCode accounts and see who is working on the same problem.
 
-## Planned capabilities
+Each community runs its own Discord application, bot, Worker, and database. The LeetMesh extension is shared; members point it at the backend URL provided by their server administrator.
 
-- Discord ↔ LeetCode account linking
-- Browser-extension-based live coding activity
-- Same-problem detection with LeetCode topics/tags
-- XP, levels, streaks and achievements
-- Server leaderboards and profiles
-- Discord roles and notifications tied to coding activity
+## Current features
 
-## Architecture
+- One-time Discord-to-LeetCode account linking, with unlink support
+- Recent LeetCode problem activity and topic tags
+- A persistent `/activity` panel that refreshes every five minutes
+- Per-community storage in that community's Cloudflare D1 database
 
-```
-Browser Extension
-      │
-      │ HTTPS
-      ▼
-Cloudflare Worker ───────► Discord
-      │
-      └── D1
-      │
-      ▼
-  LeetCode
+The extension reads the signed-in username and problem metadata from LeetCode's page. It does not send LeetCode cookies, solution code, or keystrokes to the backend. Account linking relies on the username reported by the signed-in LeetCode page; it is not a cryptographic proof of account ownership.
+
+## Workflow
+
+```text
+LeetCode page → LeetMesh extension → community Cloudflare Worker → community D1
+                                          ↕
+                               community Discord bot
 ```
 
-The project is intentionally being built incrementally. Each feature will be verified before the next layer is added.
+The extension reads a username and problem tags from the LeetCode page. A member runs `/link`, clicks the button in the server's linking panel, and enters the resulting one-time code in the extension. The Worker validates the code and stores the Discord/LeetCode mapping in that community's D1 database. The extension then sends an activity heartbeat every two minutes while the member has a recently visited problem tab open. `/activity` displays current activity in Discord.
 
+## Self-host a community backend
 
-## Cloudflare Worker setup
+Each community administrator needs a Cloudflare account, a Discord server where they can install an application, Node.js, and Wrangler. The extension does not need a bot token; keep that token in the community's Worker secret store.
 
-The Worker is the backend for LeetMesh. Its first Discord interaction endpoint is:
+### 1. Create a Discord application and bot
 
-\`POST /discord/interactions\`
+1. Create a Discord application in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. On **General Information**, note the Application ID and Public Key.
+3. On **Bot**, create a bot and copy its token once. Treat it as a password.
+4. Use OAuth2 URL Generator with the `bot` and `applications.commands` scopes. Invite the bot to your server and allow it to view channels and send messages in channels where `/activity` will be used.
+5. Keep the Application ID, Public Key, bot token, and target server's Guild ID available for the steps below. Do not commit the bot token.
 
-The development guild exposes **/link** and **/activity**. `/link` creates a short-lived pairing code in D1; successful extension linking also creates a private unlink token for the extension. `/activity` maintains one persistent activity panel message per channel and refreshes it every 5 minutes.
+### 2. Create the Worker and D1 database
 
-### Required Cloudflare configuration
+From a clone of this repository:
 
-The Discord application public key is configured in `wrangler.jsonc`. Store the bot token as a Worker secret:
+```bash
+cd worker
+cp wrangler.example.jsonc wrangler.jsonc
+npx wrangler login
+npx wrangler d1 create leetmesh-state
+```
 
-\`\`\`bash
+Edit your local `wrangler.jsonc`:
+
+- Set `database_id` to the ID printed by `wrangler d1 create`.
+- Set `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY` to the values from your Discord application.
+- Optionally change the Worker `name` if you deploy more than one instance from the same Cloudflare account.
+
+`wrangler.jsonc` and Wrangler's local account cache are ignored by Git. Keep your deployment settings and credentials in your own Cloudflare account.
+
+Store the bot token as a Worker secret, then apply the database migrations and deploy:
+
+```bash
 npx wrangler secret put DISCORD_BOT_TOKEN
-\`\`\`
-
-Create a D1 database named \`leetmesh-state\`, bind it as \`DB\`, then apply migrations:
-
-\`\`\`bash
 npx wrangler d1 migrations apply leetmesh-state --remote
-\`\`\`
-
-Deploy from \`worker/\`:
-
-\`\`\`bash
 npx wrangler deploy
-\`\`\`
+```
 
-### Discord configuration
+If you use the protected `/api/identity` export endpoint, also configure `IDENTITY_API_SECRET` with `npx wrangler secret put IDENTITY_API_SECRET`. That endpoint is not needed for linking or activity panels.
 
-Set the Interactions Endpoint URL in the Discord Developer Portal to:
+### 3. Configure Discord interactions and commands
 
-\`\`\`
+After deployment, copy the Worker URL from Wrangler. In the Discord Developer Portal, set **Interactions Endpoint URL** to:
+
+```text
 https://<your-worker-host>/discord/interactions
-\`\`\`
+```
 
-Then register the \`/link\` and \`/activity\` commands for the development guild with:
+Register the slash commands for your server. From the `worker/` directory, set the public application and guild IDs, then enter the bot token without putting it in shell history:
 
-\`\`\`bash
-DISCORD_APPLICATION_ID="<application-id>" \\
-DISCORD_BOT_TOKEN="<bot-token>" \\
-DISCORD_GUILD_ID="<guild-id>" \\
+```bash
+export DISCORD_APPLICATION_ID="<your-application-id>"
+export DISCORD_GUILD_ID="<your-server-guild-id>"
+read -rsp "Discord bot token: " DISCORD_BOT_TOKEN
+export DISCORD_BOT_TOKEN
+printf '\n'
 node scripts/register-commands.mjs
-\`\`\`
+unset DISCORD_BOT_TOKEN
+```
 
-Never commit or paste the bot token into the repository or chat.
+The registration script reads `commands.json`. `/link` is restricted to administrators; `/activity` creates or refreshes a persistent panel in the channel where it is run.
 
+### 4. Connect the extension
 
-## Phase 1 linking test
+Until the Chrome Web Store release is available, load `extension/` as an unpacked extension from `chrome://extensions` with Developer mode enabled. Open its **Configure community backend** settings, and enter the HTTPS origin of your Worker, such as `https://your-worker.your-subdomain.workers.dev`. Chrome will ask permission for that server. The extension only needs access to the backend you choose and to LeetCode problem pages.
 
-The first browser-extension flow now pairs a Discord account with the LeetCode account detected from the signed-in browser session.
+Share the Worker URL with community members. They can then:
 
-1. Run \`/link\` in the development Discord server.
-2. Open any \`https://leetcode.com/problems/<slug>/\` page while signed in.
-3. Load the \`extension/\` directory as an unpacked Chromium extension.
-4. Open the LeetMesh extension popup.
-5. Enter the one-time Discord code and click **Link account**.
+1. Open a LeetCode problem page while signed in.
+2. Run `/link` in your Discord server and click **Generate Link Code** in the administrator-posted panel.
+3. Enter the private code in the extension and confirm the detected LeetCode username.
+4. Run `/activity` in a channel to create that channel's activity panel.
 
-The extension uses LeetCode's \`userStatus\` GraphQL query from the LeetCode page context to read the signed-in username. LeetMesh does not receive the LeetCode session cookie or solution code.
+The code expires after ten minutes and can be used once. The extension stores an unlink token locally; the Worker stores only its SHA-256 hash.
 
-### Important verification limitation
+## Data and deployment ownership
 
-This MVP establishes the identity that the user's signed-in LeetCode page reports to the extension. It is not a cryptographic OAuth-style proof of account ownership. We will revisit stronger account verification if LeetCode provides a suitable authorization mechanism or we introduce an explicit ownership challenge.
+The selected community backend receives the member's Discord ID, reported LeetCode username, problem slug/title/tags, activity timestamps, and a hash of the extension's unlink token. The extension stores the raw unlink token locally. The Worker and D1 database belong to the community operator's Cloudflare account, and that operator controls access, retention, and deletion for that deployment. Members should use only a backend URL provided by a community they trust.
 
+The current schema is intended for one isolated community deployment per bot and database. It is not a shared multi-tenant service. The extension is maintained by Ishaan Dandekar; hosting the project does not give the maintainer access to a community's independently operated Worker or database.
 
-## Account linking instructions
+Each community operator is responsible for its own credentials, deployment, hosting costs, security settings, privacy disclosures, and any modifications it makes. The software is provided under the Apache License 2.0 without warranty; see `LICENSE` for the full terms.
 
-### Link a Discord account
+## Project layout
 
-1. In the **Discord account you want to connect**, run **/link**.
-2. Copy the 8-character code from the private LeetMesh response.
-3. In Chromium, open a LeetCode problem page while signed in to the **LeetCode account you want to connect**.
-4. Open the LeetMesh extension.
-5. Confirm the detected LeetCode username is correct.
-6. Enter the Discord code and click **Link account**.
+- `extension/` — Chromium Manifest V3 extension
+- `worker/src/index.js` — Cloudflare Worker routes, Discord interactions, and activity logic
+- `worker/migrations/` — D1 schema migrations
+- `worker/wrangler.example.jsonc` — starter deployment configuration
+- `worker/scripts/register-commands.mjs` — guild command registration
+- `docs/architecture.md` — component and request flow details
 
-The code expires after 10 minutes and can only be used once.
+## Development checks
 
-### Wrong account linked?
+Run JavaScript syntax checks and extension configuration tests with Node.js:
 
-Use the **Unlink account** button in the LeetMesh extension. It removes the server-side Discord ↔ LeetCode mapping and clears the browser's local link state.
-
-Then run **/link** from the Discord account you actually want to connect and complete the extension flow again.
-
-The extension now includes an **Unlink account** button for links created by the current extension. Successful links receive an opaque unlink token stored locally in the extension; the Worker stores only a SHA-256 hash of that token. The raw token is never shown in Discord or stored in D1.
-
-### Important
-
-The extension reads the signed-in LeetCode username from the LeetCode page. LeetMesh does not receive your LeetCode password or session cookie.
-
-### Extension unlinking
-
-For a current link, open the LeetMesh extension and click **Unlink account**. The extension revokes the server-side Discord ↔ LeetCode mapping and clears its local link state.
-
-## Live activity heartbeat
-
-The extension sends a small heartbeat every 2 minutes while the linked user has a recent open LeetCode problem tab. It tracks the most recently visited open problem across browser windows and keeps that visit eligible for 15 minutes.
-
-The backend does not receive solution code or keystrokes. Presence is considered recent based on the last heartbeat, with the Discord activity panel refreshing every 5 minutes.
-
-## Activity problem tags
-
-Live activity also records the LeetCode topic tags returned by the problem page and includes them in **/activity** when available. LeetCode's GraphQL question data exposes `topicTags` for a problem.
+```bash
+for file in extension/*.js worker/src/*.js worker/scripts/*.mjs; do node --check "$file"; done
+node --test tests/*.test.mjs
+```
 
 ## About
-
-LeetMesh is a community project built for use within the college Discord community.
 
 Built by **Ishaan Dandekar**.
 
 - [GitHub](https://github.com/ishaan-dandekar)
 - [LinkedIn](https://www.linkedin.com/in/ishaan-dandekar/)
 - [LeetMesh repository](https://github.com/ishaan-dandekar/leet-mesh)
+
+## License and attribution
+
+LeetMesh is licensed under [Apache-2.0](LICENSE). Copyright and attribution details are in [NOTICE](NOTICE). Redistributed copies must preserve applicable notices under the license. Forks should identify their changes and should not imply they are official LeetMesh releases. Apache-2.0 does not grant trademark rights to the LeetMesh name or branding, except as needed to describe the source and reproduce the notices.

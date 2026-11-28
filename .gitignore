@@ -1,0 +1,17 @@
+# Cloudflare Wrangler account and local state
+**/.wrangler/
+/worker/wrangler.jsonc
+/worker/.dev.vars
+
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
+
+# Node and generated release files
+**/node_modules/
+*.log
+/leet-mesh.zip
+
+# OS/editor files
+.DS_Store

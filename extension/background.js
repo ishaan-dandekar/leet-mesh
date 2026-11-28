@@ -1,4 +1,5 @@
-const WORKER_URL = "https://leetmesh.ishaan-dandekar.workers.dev";
+importScripts("backend-config.js");
+
 const HEARTBEAT_ALARM = "leetmesh-heartbeat";
 const HEARTBEAT_MINUTES = 2;
 
@@ -278,11 +279,26 @@ async function sendHeartbeat() {
   const stored = await chrome.storage.local.get([
     "linkToken",
     "leetcodeUsername",
+    "linkedBackendUrl",
+    "backendUrl",
   ]);
 
   if (!stored.linkToken || !stored.leetcodeUsername) {
     return;
   }
+
+  const backendUrl = stored.linkedBackendUrl || stored.backendUrl;
+  if (!backendUrl) return;
+
+  let normalizedBackendUrl;
+  try {
+    normalizedBackendUrl = LeetMeshConfig.normalizeBackendUrl(backendUrl);
+  } catch {
+    return;
+  }
+
+  const permission = LeetMeshConfig.originPermission(normalizedBackendUrl);
+  if (!(await chrome.permissions.contains({ origins: [permission] }))) return;
 
   const lastVisited = await getLastVisitedOpenProblem();
   if (!lastVisited) {
@@ -293,7 +309,7 @@ async function sendHeartbeat() {
 
   try {
     const response = await fetch(
-      WORKER_URL + "/api/activity/heartbeat",
+      normalizedBackendUrl + "/api/activity/heartbeat",
       {
         method: "POST",
         headers: {
@@ -320,6 +336,7 @@ async function sendHeartbeat() {
         await chrome.storage.local.remove([
           "linkToken",
           "leetcodeUsername",
+          "linkedBackendUrl",
           "linkedAt",
         ]);
       }

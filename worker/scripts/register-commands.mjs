@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 const required = ["DISCORD_APPLICATION_ID", "DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID"];
 
 for (const name of required) {
@@ -11,18 +13,9 @@ const applicationId = process.env.DISCORD_APPLICATION_ID;
 const botToken = process.env.DISCORD_BOT_TOKEN;
 const guildId = process.env.DISCORD_GUILD_ID;
 
-const commands = [
-  {
-    name: "link",
-    description: "Post the LeetCode account linking panel",
-    default_member_permissions: "8",
-  },
-  {
-    name: "activity",
-    description: "See who is actively solving LeetCode problems",
-  },
-
-];
+const commands = JSON.parse(
+  await readFile(new URL("../commands.json", import.meta.url), "utf8"),
+);
 
 const response = await fetch(
   `https://discord.com/api/v10/applications/${applicationId}/guilds/${guildId}/commands`,

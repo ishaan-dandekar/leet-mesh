@@ -8,8 +8,10 @@
     "alarms"
   ],
   "host_permissions": [
-    "https://leetcode.com/*",
-    "https://leetmesh.ishaan-dandekar.workers.dev/*"
+    "https://leetcode.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
   ],
   "icons": {
     "128": "icons/icon-128.png"
@@ -21,6 +23,7 @@
       "128": "icons/icon-128.png"
     }
   },
+  "options_page": "options.html",
   "content_scripts": [
     {
       "matches": [

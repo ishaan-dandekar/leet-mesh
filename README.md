@@ -66,8 +66,6 @@ npx wrangler d1 migrations apply leetmesh-state --remote
 npx wrangler deploy
 ```
 
-For existing installations, see the [deployment upgrade notes](docs/deployment-upgrade.md).
-
 ### 3. Configure Discord interactions and commands
 
 After deployment, copy the Worker URL from Wrangler. In the Discord Developer Portal, set **Interactions Endpoint URL** to:

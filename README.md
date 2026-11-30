@@ -7,7 +7,7 @@ Each community runs its own Discord application, bot, Worker, and database. Memb
 ## Install
 
 <a href="[https://chromewebstore.google.com/](https://chromewebstore.google.com/detail/leetmesh/lfefgbiejmejgfjpoadilfoehplamgaf)">
-  <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/5/52/Google_Chrome_icon_%28February_2022%29.svg/512px-Google_Chrome_icon_%28February_2022%29.svg.png" alt="Get Nanobrowser on Chrome Web Store" width="120">
+  <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/5/52/Google_Chrome_icon_%28February_2022%29.svg/512px-Google_Chrome_icon_%28February_2022%29.svg.png" alt="Get LeetMesh on Chrome Web Store" width="120">
 </a>
 
 **[Get LeetMesh on the Chrome Web Store]([https://chromewebstore.google.com/](https://chromewebstore.google.com/detail/leetmesh/lfefgbiejmejgfjpoadilfoehplamgaf))**

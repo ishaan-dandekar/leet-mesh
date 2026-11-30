@@ -12,6 +12,9 @@
 .dev.vars.*
 !.dev.vars.example
 
+# Local publisher notes
+/docs/chrome-web-store-review.md
+
 # Node and generated release files
 **/node_modules/
 *.log

@@ -4,6 +4,15 @@ LeetMesh connects a Chromium extension to a Discord community so members can lin
 
 Each community runs its own Discord application, bot, Worker, and database. Members can link several communities from one Chrome profile. Each community uses the backend URL provided by its server administrator.
 
+## Install
+
+<a href="[https://chromewebstore.google.com/](https://chromewebstore.google.com/detail/leetmesh/lfefgbiejmejgfjpoadilfoehplamgaf)">
+  <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/5/52/Google_Chrome_icon_%28February_2022%29.svg/512px-Google_Chrome_icon_%28February_2022%29.svg.png" alt="Get Nanobrowser on Chrome Web Store" width="120">
+</a>
+
+**[Get LeetMesh on the Chrome Web Store]([https://chromewebstore.google.com/](https://chromewebstore.google.com/detail/leetmesh/lfefgbiejmejgfjpoadilfoehplamgaf))**
+
+
 ## Current features
 
 - One-time Discord-to-LeetCode account linking, with in-place relinking and unlink support

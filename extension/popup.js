@@ -1,274 +1,281 @@
+const picker = document.getElementById("communityPicker");
+const select = document.getElementById("community");
+const communityHint = document.getElementById("communityHint");
+const communityDetails = document.getElementById("communityDetails");
+const communityName = document.getElementById("communityName");
+const communityOrigin = document.getElementById("communityOrigin");
+const accessStatus = document.getElementById("accessStatus");
 const codeInput = document.getElementById("code");
 const usernameEl = document.getElementById("username");
 const linkedUsernameEl = document.getElementById("linkedUsername");
-const linkedProblemEl = document.getElementById("linkedProblem");
+const linkedStatusEl = document.getElementById("linkedStatus");
 const linkButton = document.getElementById("link");
+const linkHelp = document.getElementById("linkHelp");
+const relinkButton = document.getElementById("relink");
 const unlinkButton = document.getElementById("unlink");
+const toggleSharingButton = document.getElementById("toggleSharing");
+const cancelRelinkButton = document.getElementById("cancelRelink");
 const linkView = document.getElementById("linkView");
 const linkedView = document.getElementById("linkedView");
 const statusEl = document.getElementById("status");
-const problemEl = document.getElementById("problem");
-const backendStatusEl = document.getElementById("backendStatus");
-const configureBackendLink = document.getElementById("configureBackend");
+const manageCommunities = document.getElementById("manageCommunities");
+const PROBLEM_PATH = "https://leetcode.com/problems/";
 
+let communities = [];
+let selectedOrigin = "";
 let detectedUsername = null;
-let linkToken = null;
-let configuredBackendUrl = null;
-let linkedBackendUrl = null;
+let accountStatus = "checking";
+let activeTabId = null;
+let relinking = false;
+let busy = false;
+let ready = false;
+let viewRequest = 0;
+let accountRequest = 0;
 
-function setStatus(message) {
-  statusEl.textContent = message;
+async function request(type, data = {}) {
+  const response = await chrome.runtime.sendMessage({ type, ...data });
+  if (!response?.ok) {
+    throw new Error(response?.error || "LeetMesh could not complete the request.");
+  }
+  return response;
 }
 
-function showLinked(username) {
-  linkedUsernameEl.textContent = username;
-  linkedView.classList.remove("hidden");
-  linkView.classList.add("hidden");
+function selectedCommunity() {
+  return communities.find((community) => community.backendUrl === selectedOrigin);
 }
 
-function showLinking() {
-  linkedView.classList.add("hidden");
-  linkView.classList.remove("hidden");
+function accessLabel(community) {
+  if (!community.hasAccess) return "restore access";
+  if (community.revoked) return "relink needed";
+  if (!community.linkId) return "ready to link";
+  return community.sharingEnabled ? "sharing enabled" : "sharing paused";
 }
 
-async function detectProblem() {
-  const tabs = await chrome.tabs.query({
-    active: true,
-    lastFocusedWindow: true,
-  });
+function renderChoices() {
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Select a community";
+  select.replaceChildren(placeholder);
 
-  const tab = tabs[0];
-
-  if (!tab?.url?.startsWith("https://leetcode.com/problems/")) {
-    linkedProblemEl.textContent = "Open a LeetCode problem page.";
-    problemEl.textContent = "Open a LeetCode problem page.";
-    return;
+  for (const community of communities) {
+    const option = document.createElement("option");
+    option.value = community.backendUrl;
+    const host = new URL(community.backendUrl).host;
+    const label = community.name ? `${community.name} (${host})` : host;
+    option.textContent = `${label} · ${accessLabel(community)}`;
+    select.append(option);
   }
-
-  const match = new URL(tab.url).pathname.match(/^\/problems\/([^/]+)/);
-
-  if (!match) {
-    linkedProblemEl.textContent = "Open a LeetCode problem page.";
-    problemEl.textContent = "Open a LeetCode problem page.";
-    return;
-  }
-
-  const title =
-    tab.title?.replace(/\s*-\s*LeetCode.*$/i, "").trim() || match[1];
-
-  linkedProblemEl.textContent = title;
-  problemEl.textContent = title;
+  select.value = selectedOrigin;
 }
 
-async function detectUser() {
-  const tabs = await chrome.tabs.query({
-    active: true,
-    lastFocusedWindow: true,
-  });
-
-  const tab = tabs[0];
-
-  if (!tab?.id) {
-    usernameEl.textContent = "Open a LeetCode problem page first.";
-    return;
+function linkedStatus(community) {
+  if (community.revoked) {
+    return "Sharing is paused. Relink with a fresh code to reconnect. If another browser replaced this link, unlink it here before reconnecting.";
   }
-
-  try {
-    const result = await chrome.tabs.sendMessage(tab.id, {
-      type: "getLeetCodeUser",
-    });
-
-    if (!result?.ok) {
-      usernameEl.textContent = result?.error || "Could not detect your LeetCode account.";
-      return;
-    }
-
-    detectedUsername = result.username;
-    usernameEl.textContent = result.username;
-    linkButton.disabled = !configuredBackendUrl;
-  } catch {
-    usernameEl.textContent = "Open a LeetCode problem page first.";
+  if (!community.sharingEnabled) return "Sharing is paused for this community.";
+  if (!community.hasAccess) return "Sharing is paused until you restore browser access.";
+  if (accountStatus === "signed-out") return "Sharing is paused while you’re signed out of LeetCode.";
+  if (accountStatus === "unavailable") return "Sharing is paused if LeetMesh can’t verify your LeetCode sign-in.";
+  if (detectedUsername && detectedUsername !== community.leetcodeUsername) {
+    return `Sharing is paused while you’re signed in as ${detectedUsername}. Switch back or relink this community.`;
   }
+  if (!detectedUsername) return "Sharing is enabled. Open a LeetCode problem to check your sign-in.";
+  return "Sharing is enabled for this community.";
 }
 
-let refreshTimer = null;
+function render() {
+  const community = selectedCommunity();
+  picker.classList.toggle("hidden", communities.length === 0);
+  communityHint.textContent = ready && !communities.length
+    ? "Add a community in settings to link."
+    : ready ? "" : "Loading communities…";
+  communityHint.classList.toggle("hidden", ready && communities.length > 0);
+  communityDetails.classList.toggle("hidden", !community);
+  select.disabled = busy;
+  if (!community) return;
 
-async function refreshCurrentProblem() {
-  await detectProblem();
+  const linked = Boolean(community.linkId);
+  const showLinkForm = community.hasAccess && (!linked || relinking);
+  communityName.textContent = community.name || new URL(community.backendUrl).host;
+  communityOrigin.textContent = community.backendUrl;
+  accessStatus.textContent = community.hasAccess ? "" : "Restore Chrome access in Manage communities.";
+  accessStatus.classList.toggle("hidden", community.hasAccess);
+  linkedView.classList.toggle("hidden", !linked);
+  linkView.classList.toggle("hidden", !showLinkForm);
+  linkedUsernameEl.textContent = community.leetcodeUsername || "Unknown";
+  linkedStatusEl.textContent = linked ? linkedStatus(community) : "";
+  relinkButton.classList.toggle("hidden", relinking);
+  relinkButton.disabled = busy || !community.hasAccess;
+  unlinkButton.disabled = busy || !community.hasAccess;
+  toggleSharingButton.disabled = busy || (!community.sharingEnabled && (!community.hasAccess || community.revoked));
+  toggleSharingButton.textContent = community.sharingEnabled ? "Pause sharing" : "Enable sharing";
+  codeInput.disabled = busy;
+  linkButton.disabled = busy || !detectedUsername;
+  linkButton.textContent = relinking ? "Relink account" : "Link account";
+  cancelRelinkButton.classList.toggle("hidden", !relinking);
+  cancelRelinkButton.disabled = busy;
+  usernameEl.textContent = detectedUsername || ({
+    checking: "Checking…",
+    "signed-out": "Sign in to LeetCode.",
+    unavailable: "Could not detect your account. Reload the problem page and reopen this popup.",
+    "no-problem": "Open a LeetCode problem page.",
+  })[accountStatus];
+  linkHelp.textContent = relinking
+    ? "Generate a fresh code using the same Discord account."
+    : "New links start paused. Enable sharing for this community after linking.";
 }
 
-function startDynamicUpdates() {
-  if (refreshTimer) {
-    clearInterval(refreshTimer);
-  }
+async function refreshCommunities() {
+  const view = ++viewRequest;
+  const state = await request("leetmesh:get-state");
+  if (view !== viewRequest) return;
 
-  refreshTimer = setInterval(() => {
-    refreshCurrentProblem().catch(() => {});
-  }, 1000);
-}
-
-async function refreshView() {
-  const stored = await chrome.storage.local.get([
-    "leetcodeUsername",
-    "linkToken",
-  ]);
-
-  configuredBackendUrl = await LeetMeshConfig.getConfiguredBackendUrl();
-  linkedBackendUrl = (await LeetMeshConfig.getLinkedBackendUrl()) || configuredBackendUrl;
-  linkToken = stored.linkToken || null;
-  backendStatusEl.textContent = configuredBackendUrl
-    ? `Community server: ${new URL(configuredBackendUrl).host}`
-    : "Set your community's backend URL in settings to link an account.";
-
-  if (stored.leetcodeUsername && linkToken && linkedBackendUrl) {
-    showLinked(stored.leetcodeUsername);
-    backendStatusEl.textContent = `Linked community: ${new URL(linkedBackendUrl).host}`;
-    await detectProblem();
-    startDynamicUpdates();
-    return;
-  }
-
-  showLinking();
-  await detectUser();
-  startDynamicUpdates();
-
-  // Discard stale pre-token local state.
-  if (stored.leetcodeUsername && !linkToken) {
-    await chrome.storage.local.remove(["leetcodeUsername", "linkedAt"]);
-  }
-}
-
-async function claimLink() {
-  const code = codeInput.value.trim().toUpperCase();
-
-  if (!/^[A-Z0-9]{8}$/.test(code)) {
-    setStatus("Enter the 8-character code from Discord.");
-    return;
-  }
-
-  if (!detectedUsername) {
-    setStatus("A signed-in LeetCode account is required.");
-    return;
-  }
-
-  if (!configuredBackendUrl) {
-    setStatus("Configure your community backend before linking.");
-    linkButton.disabled = true;
-    return;
-  }
-
-  linkButton.disabled = true;
-  setStatus("Linking…");
-
-  try {
-    const response = await fetch(configuredBackendUrl + "/api/link/claim", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        code,
-        leetcodeUsername: detectedUsername,
-      }),
-    });
-
-    const body = await response.json();
-
-    if (!response.ok || !body.ok) {
-      throw new Error(body?.error || "Linking failed.");
-    }
-
-    await chrome.storage.local.set({
-      leetcodeUsername: detectedUsername,
-      linkToken: body.linkToken,
-      linkedBackendUrl: configuredBackendUrl,
-      linkedAt: Date.now(),
-    });
-
-    linkToken = body.linkToken;
-    linkedBackendUrl = configuredBackendUrl;
+  const previous = selectedCommunity();
+  communities = state.communities;
+  if (!selectedCommunity()) selectedOrigin = "";
+  const current = selectedCommunity();
+  if (current?.linkId !== previous?.linkId || current?.hasAccess !== previous?.hasAccess) {
+    relinking = false;
     codeInput.value = "";
-    setStatus(
-      body.restored
-        ? "Existing link restored as " + detectedUsername + "."
-        : "Linked successfully as " + detectedUsername + ".",
-    );
-    showLinked(detectedUsername);
-  } catch (error) {
-    setStatus(error instanceof Error ? error.message : "Linking failed.");
-    linkButton.disabled = false;
   }
+  ready = true;
+  renderChoices();
+  render();
 }
 
-async function unlinkCurrentAccount() {
-  const unlinkBackendUrl = linkedBackendUrl || configuredBackendUrl;
-
-  if (!unlinkBackendUrl) {
-    setStatus("Set the community backend you linked to before unlinking.");
-    return;
+async function refreshAccount() {
+  const check = ++accountRequest;
+  let status = "unavailable";
+  let username = null;
+  let tabId = null;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id && tab.url?.startsWith(PROBLEM_PATH)) {
+      tabId = tab.id;
+      const user = await chrome.tabs.sendMessage(tabId, { type: "getLeetCodeUser" });
+      if (user?.ok && typeof user.username === "string") {
+        username = user.username;
+        status = "signed-in";
+      } else if (user?.signedOut) {
+        status = "signed-out";
+      }
+    } else {
+      status = "no-problem";
+    }
+  } catch {
+    // A page can navigate or unload while the popup is checking.
   }
 
-  if (!linkToken) {
-    setStatus("This browser link is unavailable. Run /link in Discord and link the account again.");
-    await chrome.storage.local.remove(["leetcodeUsername", "linkedBackendUrl", "linkedAt"]);
-    showLinking();
-    await detectUser();
-    return;
-  }
+  if (check !== accountRequest) return;
+  detectedUsername = username;
+  accountStatus = status;
+  activeTabId = tabId;
+  render();
+}
 
-  const permission = LeetMeshConfig.originPermission(unlinkBackendUrl);
-  if (!(await chrome.permissions.contains({ origins: [permission] }))) {
-    setStatus("Open backend settings and save this server to grant Chrome access before unlinking.");
-    return;
-  }
+function showLoadError(error) {
+  statusEl.textContent = error.message || "Could not load your LeetMesh communities.";
+}
 
-  unlinkButton.disabled = true;
-  setStatus("Unlinking…");
+async function performAction(pendingMessage, action) {
+  const community = selectedCommunity();
+  if (busy || !community) return;
+  const context = { backendUrl: community.backendUrl, linkId: community.linkId };
+  busy = true;
+  render();
+  statusEl.textContent = pendingMessage;
 
   try {
-    const response = await fetch(unlinkBackendUrl + "/api/link/unlink", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ linkToken }),
-    });
-
-    const body = await response.json();
-
-    if (!response.ok || !body.ok) {
-      if (response.status === 401) {
-        linkToken = null;
-        linkedBackendUrl = null;
-        await chrome.storage.local.remove(["linkToken", "leetcodeUsername", "linkedBackendUrl", "linkedAt"]);
-      }
-      throw new Error(body?.error || "Unlinking failed.");
-    }
-
-    linkToken = null;
-    linkedBackendUrl = null;
-    await chrome.storage.local.remove(["linkToken", "leetcodeUsername", "linkedBackendUrl", "linkedAt"]);
-    setStatus("Unlinked " + body.leetcodeUsername + ".");
-    showLinking();
-    await detectUser();
+    statusEl.textContent = await action(context, community);
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : "Unlinking failed.");
-    unlinkButton.disabled = false;
+    showLoadError(error);
+  } finally {
+    await refreshCommunities().catch(showLoadError);
+    busy = false;
+    render();
   }
 }
+
+function setRelinking(value) {
+  relinking = value;
+  codeInput.value = "";
+  statusEl.textContent = "";
+  render();
+  if (value) codeInput.focus();
+}
+
+manageCommunities.addEventListener("click", (event) => {
+  event.preventDefault();
+  chrome.runtime.openOptionsPage();
+});
+
+select.addEventListener("change", () => {
+  selectedOrigin = select.value;
+  setRelinking(false);
+});
 
 codeInput.addEventListener("input", () => {
   codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 });
 
-configureBackendLink.addEventListener("click", (event) => {
+linkView.addEventListener("submit", (event) => {
   event.preventDefault();
-  chrome.runtime.openOptionsPage();
+  if (linkButton.disabled) return;
+  const code = codeInput.value.trim();
+  if (!/^[A-Z0-9]{8}$/.test(code)) {
+    statusEl.textContent = "Enter the 8-character code from this community.";
+    return;
+  }
+
+  performAction(relinking ? "Relinking…" : "Linking…", async (context) => {
+    try {
+      const result = await request("leetmesh:claim", {
+        ...context,
+        code,
+        leetcodeUsername: detectedUsername,
+        tabId: activeTabId,
+      });
+      codeInput.value = "";
+      relinking = false;
+      return context.linkId
+        ? `Relinked as ${result.leetcodeUsername}.`
+        : `Linked as ${result.leetcodeUsername}. Sharing is paused.`;
+    } catch (error) {
+      await refreshAccount();
+      throw error;
+    }
+  });
 });
 
-linkButton.addEventListener("click", claimLink);
-unlinkButton.addEventListener("click", unlinkCurrentAccount);
+relinkButton.addEventListener("click", () => setRelinking(true));
+cancelRelinkButton.addEventListener("click", () => setRelinking(false));
 
-refreshView().catch((error) => {
-  setStatus(error instanceof Error ? error.message : "Could not load LeetMesh.");
+toggleSharingButton.addEventListener("click", () => {
+  performAction("Updating sharing…", async (context, community) => {
+    const enabled = !community.sharingEnabled;
+    await request("leetmesh:set-sharing", { ...context, enabled });
+    return enabled ? "Sharing starts with new problem visits." : "Sharing paused for this community.";
+  });
 });
+
+unlinkButton.addEventListener("click", () => {
+  performAction("Unlinking…", async (context) => {
+    const result = await request("leetmesh:unlink", context);
+    return result.disconnected
+      ? "Disconnected this browser. Use /unlink in that Discord server to remove any pairing that still exists."
+      : "Unlinked your accounts for this community.";
+  });
+});
+
+function handleCommunityChange() {
+  if (!busy) refreshCommunities().catch(showLoadError);
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.communityLinks) handleCommunityChange();
+});
+chrome.permissions.onAdded.addListener(handleCommunityChange);
+chrome.permissions.onRemoved.addListener(handleCommunityChange);
+
+refreshCommunities().catch(showLoadError);
+refreshAccount();

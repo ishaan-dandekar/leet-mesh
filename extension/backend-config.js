@@ -1,6 +1,8 @@
 (() => {
-  const STORAGE_KEY = "backendUrl";
+  const COMMUNITIES_KEY = "communityLinks";
+  const STORAGE_VERSION = 1;
   const LEGACY_BACKEND_URL = "https://leetmesh.ishaan-dandekar.workers.dev";
+  const LEGACY_STORAGE_KEYS = ["backendUrl", "linkedSession", "linkToken", "leetcodeUsername", "linkedBackendUrl", "linkedAt"];
 
   function normalizeBackendUrl(value) {
     let url;
@@ -25,46 +27,59 @@
     return url.origin;
   }
 
-  async function getConfiguredBackendUrl() {
-    const existingLink = await chrome.storage.local.get([
-      "backendUrl",
-      "linkToken",
-      "linkedBackendUrl",
-    ]);
-
-    // Preserve links created by earlier releases without choosing a default
-    // backend for new extension users.
-    if (
-      existingLink.linkToken &&
-      !existingLink.backendUrl &&
-      !existingLink.linkedBackendUrl
-    ) {
-      await chrome.storage.local.set({
-        backendUrl: LEGACY_BACKEND_URL,
-        linkedBackendUrl: LEGACY_BACKEND_URL,
-      });
-      return LEGACY_BACKEND_URL;
-    }
-
-    const stored = await chrome.storage.local.get(STORAGE_KEY);
-    if (!stored[STORAGE_KEY]) return null;
-
+  function readOrigin(value) {
     try {
-      return normalizeBackendUrl(stored[STORAGE_KEY]);
+      return normalizeBackendUrl(value);
     } catch {
       return null;
     }
   }
 
-  async function getLinkedBackendUrl() {
-    const stored = await chrome.storage.local.get("linkedBackendUrl");
-    if (!stored.linkedBackendUrl) return null;
-
-    try {
-      return normalizeBackendUrl(stored.linkedBackendUrl);
-    } catch {
-      return null;
+  function legacyCommunities(stored) {
+    const entries = {};
+    const configured = readOrigin(stored.backendUrl);
+    if (configured) {
+      entries[configured] = { backendUrl: configured, name: "", session: null, sharingSince: null };
     }
+
+    let session = stored.linkedSession;
+    if (!session && stored.linkToken) {
+      session = {
+        id: "legacy",
+        backendUrl: stored.linkedBackendUrl || stored.backendUrl || LEGACY_BACKEND_URL,
+        leetcodeUsername: stored.leetcodeUsername || null,
+        unlinkToken: stored.linkToken,
+      };
+    }
+
+    if (session) {
+      const origin = readOrigin(session.backendUrl);
+      if (!origin) throw new Error("The existing link has an invalid server address.");
+      entries[origin] = {
+        backendUrl: origin,
+        name: "",
+        session: { ...session, backendUrl: origin },
+        sharingSince: 0,
+      };
+    }
+    return entries;
+  }
+
+  async function getCommunities() {
+    const stored = await chrome.storage.local.get([COMMUNITIES_KEY, ...LEGACY_STORAGE_KEYS]);
+    if (!Object.hasOwn(stored, COMMUNITIES_KEY) || stored[COMMUNITIES_KEY] === undefined) {
+      return legacyCommunities(stored);
+    }
+
+    const { version, entries } = stored[COMMUNITIES_KEY] || {};
+    if (version !== STORAGE_VERSION || !entries || typeof entries !== "object" || Array.isArray(entries)) {
+      throw new Error("The saved LeetMesh server list uses an unsupported format.");
+    }
+    return entries;
+  }
+
+  function storeCommunities(entries) {
+    return chrome.storage.local.set({ [COMMUNITIES_KEY]: { version: STORAGE_VERSION, entries } });
   }
 
   function originPermission(url) {
@@ -72,9 +87,11 @@
   }
 
   globalThis.LeetMeshConfig = {
-    getConfiguredBackendUrl,
-    getLinkedBackendUrl,
+    COMMUNITIES_KEY,
+    LEGACY_STORAGE_KEYS,
+    getCommunities,
     normalizeBackendUrl,
     originPermission,
+    storeCommunities,
   };
 })();

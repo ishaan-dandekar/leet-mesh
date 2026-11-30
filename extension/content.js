@@ -1,3 +1,4 @@
+const LEETCODE_GRAPHQL_URL = "https://leetcode.com/graphql";
 const USER_STATUS_QUERY = `
   query UserStatus {
     userStatus {
@@ -19,12 +20,15 @@ const QUESTION_TAGS_QUERY = `
 `;
 
 async function getCurrentLeetCodeUser() {
-  const response = await fetch("/graphql", {
+  const response = await fetch(LEETCODE_GRAPHQL_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
     credentials: "include",
+    redirect: "error",
+    cache: "no-store",
+    signal: AbortSignal.timeout(5000),
     body: JSON.stringify({
       query: USER_STATUS_QUERY,
       variables: {},
@@ -36,7 +40,11 @@ async function getCurrentLeetCodeUser() {
   }
 
   const payload = await response.json();
-  return payload?.data?.userStatus;
+  const status = payload?.data?.userStatus;
+  if (typeof status?.isSignedIn !== "boolean" || (status.isSignedIn && !status.username)) {
+    throw new Error("Could not check your LeetCode sign-in.");
+  }
+  return status;
 }
 
 async function getCurrentProblemDetails() {
@@ -46,12 +54,14 @@ async function getCurrentProblemDetails() {
     return null;
   }
 
-  const response = await fetch("/graphql", {
+  const response = await fetch(LEETCODE_GRAPHQL_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
     credentials: "include",
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
     body: JSON.stringify({
       query: QUESTION_TAGS_QUERY,
       variables: {
@@ -99,6 +109,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (!status?.isSignedIn || !status?.username) {
           sendResponse({
             ok: false,
+            signedOut: true,
             error: "You are not signed in to LeetCode.",
           });
           return;

@@ -7,5 +7,9 @@
   {
     "name": "activity",
     "description": "See who is actively solving LeetCode problems"
+  },
+  {
+    "name": "unlink",
+    "description": "Remove your LeetMesh link and recent activity from this server"
   }
 ]

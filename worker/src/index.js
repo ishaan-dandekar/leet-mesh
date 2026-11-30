@@ -1,36 +1,28 @@
-const LINK_CODE_TTL_SECONDS = 10 * 60;
-const LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const ACTIVITY_ACTIVE_WINDOW_SECONDS = 5 * 60;
-const IDENTITY_CACHE_TTL_SECONDS = 30 * 60;
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-};
+import { CORS_HEADERS, errorResponse, isDiscordId, json, readBody, unixNow } from "./http.js";
+import {
+  acceptInteraction,
+  cleanEnrollmentData,
+  formatProblemTitle,
+  generateLinkCode,
+  handleActivityHeartbeat,
+  handleExtensionUnlink,
+  handleLinkClaim,
+  handleLinkRenew,
+  hasLinkCodeSecret,
+  isProblemSlug,
+  normalizeProblemTags,
+  unlinkDiscordAccount,
+} from "./links.js";
 
-const json = (body, status = 200, extraHeaders = {}) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      ...CORS_HEADERS,
-      ...extraHeaders,
-    },
-  });
+const ACTIVITY_ACTIVE_WINDOW_SECONDS = 5 * 60;
+const DISCORD_SIGNATURE_MAX_SKEW_SECONDS = 5 * 60;
+const DISCORD_MAX_BODY_BYTES = 32 * 1024;
 
 const ephemeralMessage = (content) =>
   json({
     type: 4,
     data: {
       content,
-      flags: 64,
-    },
-  });
-
-const deferredEphemeralResponse = () =>
-  json({
-    type: 5,
-    data: {
       flags: 64,
     },
   });
@@ -80,80 +72,92 @@ function privacyPolicyResponse() {
 <body>
   <main>
     <h1>LeetMesh Privacy Policy</h1>
-    <p class="muted">Last updated: November 28, 2026</p>
+    <p class="muted">Last updated: November 30, 2026</p>
 
     <p>
-      LeetMesh is a Discord-integrated companion for LeetCode communities.
-      This page describes data handled by a LeetMesh deployment. The operator
-      of the Worker serving this page controls that backend and its data. If
-      it is an independently operated community deployment, the LeetMesh
-      project maintainer does not have access to it.
+      This policy covers the LeetMesh Chrome extension and its community backend
+      software. LeetMesh lets you link a LeetCode username to your Discord account
+      and share recent problem activity with the Discord communities you choose.
+      You can connect more than one community and control sharing separately for
+      each one. New links start with sharing paused.
     </p>
 
-    <h2>Data we handle</h2>
-    <p>LeetMesh may handle the following information:</p>
-    <ul>
-      <li><strong>LeetCode account information:</strong> your LeetCode username as reported by the signed-in LeetCode page.</li>
-      <li><strong>Discord account information:</strong> your Discord user ID used to maintain the Discord-to-LeetCode account link.</li>
-      <li><strong>LeetCode activity:</strong> the slug, title, topic tags, and timestamp of a recently visited LeetCode problem.</li>
-      <li><strong>Link authentication data:</strong> a generated link token is stored locally by the extension; the backend stores only a SHA-256 hash of that token.</li>
-      <li><strong>Activity panel metadata:</strong> Discord channel, guild, and message IDs needed to maintain the persistent activity panel.</li>
-    </ul>
-
-    <h2>How we use this data</h2>
+    <h2>Data stored in your browser</h2>
     <p>
-      The backend uses this data to provide LeetMesh's core features:
-      linking a LeetCode account to Discord, authenticating extension requests,
-      recording recent LeetCode activity, grouping users by problem and topic,
-      updating the LeetMesh activity panel in Discord, and providing the linked
-      Discord-to-LeetCode identity mapping to an authorized community bot when
-      that integration is enabled.
+      The extension stores your chosen backend URLs, optional community names,
+      linked usernames, link credentials, and sharing preferences in local Chrome
+      extension storage. To identify eligible problem visits, it records the problem,
+      visit time, detected username, and local tab and window IDs. It also caches
+      problem tags. Tab and window IDs and the recorded visit time stay in your browser.
+    </p>
+    <p>
+      The browser uses its existing LeetCode session for requests to LeetCode that
+      check your signed-in username and read problem metadata. LeetMesh does not
+      read those cookie values or pass them to community backends. It does not
+      collect your passwords, solutions, keystrokes, or general browsing history.
     </p>
 
-    <h2>What we do not collect</h2>
+    <h2>Data sent to a community backend</h2>
     <p>
-      LeetMesh does not collect or transmit your LeetCode password, LeetCode
-      session cookies, solution code, keystrokes, or general browsing history.
-      The extension only tracks LeetCode problem-page visits needed for its
-      activity feature.
+      Linking sends the private one-time code and the username detected on LeetCode
+      to the selected backend. That backend uses your Discord user ID to maintain
+      the link and verify Discord membership when the activity credential renews.
+      The extension sends credentials over HTTPS to authenticate its requests. The
+      backend stores credential hashes, expiry information, and a keyed hash of
+      pending link codes. Short-lived Discord interaction receipts and keyed hashes
+      derived from enrollment request IP addresses prevent duplicate actions and
+      limit repeated code attempts. The backend verifies Discord interactions and
+      restricts them to its configured Discord server.
+    </p>
+    <p>
+      When you enable sharing for a community, its backend receives the problem slug,
+      title, and topic tags for eligible visits under your linked LeetCode username.
+      The backend records when it received the activity. It also stores Discord
+      server, channel, and message IDs to update the activity panels.
     </p>
 
-    <h2>Storage and service providers</h2>
+    <h2>Who can see shared activity</h2>
     <p>
-      Extension data is stored locally using Chrome extension storage.
-      Backend data is stored in the operator's configured hosting account,
-      such as Cloudflare Workers and Cloudflare D1.
-      Discord is used to provide the community interface and activity panel.
-      LeetCode is accessed from the browser to read the signed-in username and
-      problem metadata required by the extension.
+      People who can view a community's Discord activity channel can see the shared
+      problem link, title, and topics alongside your Discord mention. Each server
+      operator sets its Discord channel permissions and controls its own backend data,
+      which the supplied backend stores in Cloudflare D1. The LeetMesh maintainer has
+      no access to independently operated deployments through the extension.
+      Contact your community operator for its own retention practices and information
+      about any separate integrations it operates.
     </p>
 
-    <h2>Data sharing</h2>
     <p>
-      The extension sends data to the community backend configured by the
-      user, and the backend sends activity-panel content to Discord. Each
-      backend is operated by the person or organization that deployed this
-      instance. That operator controls its backend and data; the project
-      maintainer has no access to independently operated deployments.
-      If the optional identity export is enabled, the operator may provide the
-      Discord user ID and linked LeetCode username to an authorized community
-      integration.
+      An authorized community bot may use the linked Discord user ID and LeetCode
+      username to match members with their LeetCode accounts for community features
+      such as a leaderboard. This uses links from that community’s database. Ask
+      your community operator which features use these links.
     </p>
 
     <h2>Data retention and deletion</h2>
     <p>
-      Recent activity is stored with a timestamp and is considered active only
-      for a short period. Users can unlink from the LeetMesh extension, which
-      requests removal of the Discord-to-LeetCode mapping, link tokens, link
-      codes, and current activity record associated with that link. Contact
-      the community operator for data questions or requests about its backend.
+      Recent browser visits are eligible for up to 15 minutes. The extension prunes
+      older records during its periodic checks. The local topic cache is limited by
+      size. Pausing a community stops new activity updates for that community.
+      The Discord panel shows recent activity and updates on its next successful
+      refresh. The backend retains your latest activity until it is replaced or
+      removed.
+    </p>
+    <p>
+      Use <strong>Unlink account</strong> in the extension or <code>/unlink</code> in
+      Discord to remove that community's mapping, credentials, pending codes, and
+      current activity. If a stale browser credential only disconnects the browser,
+      use <code>/unlink</code> in that server or contact the operator to remove the
+      backend link. Remove a saved community in extension settings to clear its local
+      configuration. Ask the operator about independently retained copies or backups.
     </p>
 
-    <h2>Security</h2>
+    <h2>Chrome Web Store data use</h2>
     <p>
-      Requests between the extension and backend use HTTPS. The raw link token
-      is not stored in the backend database; only its SHA-256 hash is stored.
-      Discord interaction requests are signature-verified by the backend.
+      The LeetMesh Chrome extension uses the information described here to provide
+      and protect account linking and the activity sharing you enable.
+      The <a href="https://developer.chrome.com/docs/webstore/program-policies/limited-use">Chrome Web Store Limited Use requirements</a>
+      also apply to downstream uses of user data the extension accesses.
     </p>
 
     <h2>Project and contact</h2>
@@ -260,48 +264,21 @@ async function editOriginalInteractionResponse(interaction, env, body) {
   }
 }
 
-function randomLinkCode(length = 8) {
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => LINK_CODE_ALPHABET[byte % LINK_CODE_ALPHABET.length]).join("");
-}
-
-function randomToken() {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function sha256Hex(value) {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(value),
-  );
-  return Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
 function hexToBytes(hex) {
-  if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2 !== 0) {
-    throw new Error("Invalid hexadecimal value");
-  }
-
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i += 1) {
-    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return bytes;
+  return new Uint8Array(hex.match(/.{2}/g).map((byte) => Number.parseInt(byte, 16)));
 }
 
 async function verifyDiscordRequest(request, publicKeyHex, rawBody) {
-  if (!publicKeyHex) {
+  if (typeof publicKeyHex !== "string" || !/^[0-9a-f]{64}$/i.test(publicKeyHex)) {
     throw new Error("DISCORD_PUBLIC_KEY is not configured");
   }
 
   const signature = request.headers.get("X-Signature-Ed25519");
   const timestamp = request.headers.get("X-Signature-Timestamp");
 
-  if (!signature || !timestamp) {
+  if (!signature || !/^[0-9a-f]{128}$/i.test(signature) ||
+    !timestamp || !/^[0-9]{1,12}$/.test(timestamp) ||
+    Math.abs(unixNow() - Number(timestamp)) > DISCORD_SIGNATURE_MAX_SKEW_SECONDS) {
     return false;
   }
 
@@ -319,43 +296,6 @@ async function verifyDiscordRequest(request, publicKeyHex, rawBody) {
     hexToBytes(signature),
     new TextEncoder().encode(timestamp + rawBody),
   );
-}
-
-async function generateLinkCode(interaction, env) {
-  if (!env.DB) {
-    return { error: "LeetMesh is connected, but its database is not configured yet." };
-  }
-
-  const discordUserId = interaction.member?.user?.id ?? interaction.user?.id;
-  if (!discordUserId) {
-    return { error: "I could not determine your Discord user ID." };
-  }
-
-  const now = Math.floor(Date.now() / 1000);
-  const expiresAt = now + LINK_CODE_TTL_SECONDS;
-
-  await env.DB.prepare(
-    "DELETE FROM link_codes WHERE discord_user_id = ?1 OR expires_at <= ?2",
-  ).bind(discordUserId, now).run();
-
-  let code = null;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const candidate = randomLinkCode();
-    const result = await env.DB.prepare(
-      "INSERT OR IGNORE INTO link_codes (code, discord_user_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
-    ).bind(candidate, discordUserId, now, expiresAt).run();
-
-    if (result.meta?.changes === 1) {
-      code = candidate;
-      break;
-    }
-  }
-
-  if (!code) {
-    return { error: "I could not generate a unique link code. Please try again." };
-  }
-
-  return { code };
 }
 
 const LINK_BUTTON_COMPONENT = {
@@ -379,7 +319,7 @@ function buildLinkPanelResponse() {
         "",
         "Link your LeetCode account with your Discord account using LeetMesh.",
         "",
-        "Click the button below to generate a one-time linking code.",
+        "Click **Generate Link Code** to link or update your account in the browser extension.",
         "The code is shown only to you and expires in **10 minutes**.",
       ].join("\n"),
       components: [LINK_BUTTON_COMPONENT],
@@ -387,318 +327,24 @@ function buildLinkPanelResponse() {
   });
 }
 
-async function handleLinkClaim(request, env) {
-  if (!env.DB) {
-    return json({ ok: false, error: "Database is not configured." }, 500);
-  }
-
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ ok: false, error: "Invalid JSON." }, 400);
-  }
-
-  const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
-  const leetcodeUsername =
-    typeof body.leetcodeUsername === "string" ? body.leetcodeUsername.trim() : "";
-
-  if (!/^[A-Z0-9]{8}$/.test(code)) {
-    return json({ ok: false, error: "Enter the 8-character LeetMesh code from Discord." }, 400);
-  }
-
-  if (!/^[A-Za-z0-9_-]{1,30}$/.test(leetcodeUsername)) {
-    return json({ ok: false, error: "The detected LeetCode username is invalid." }, 400);
-  }
-
-  const now = Math.floor(Date.now() / 1000);
-  const link = await env.DB.prepare(
-    "SELECT code, discord_user_id, expires_at, used_at FROM link_codes WHERE code = ?1",
-  ).bind(code).first();
-
-  if (!link) {
-    return json({ ok: false, error: "That link code was not found." }, 404);
-  }
-
-  if (link.used_at) {
-    return json({ ok: false, error: "That link code has already been used." }, 409);
-  }
-
-  if (link.expires_at <= now) {
-    return json({ ok: false, error: "That link code has expired. Run /link in Discord to get a new one." }, 410);
-  }
-
-  // A fresh Discord link code is enough to prove ownership of the Discord account.
-  // If this Discord account already has a LeetCode link, allow the extension to
-  // restore that link after reinstall by issuing a fresh token.
-  const existingUser = await env.DB.prepare(
-    "SELECT id, leetcode_username FROM users WHERE discord_user_id = ?1",
-  ).bind(link.discord_user_id).first();
-
-  const existingUsername = await env.DB.prepare(
-    "SELECT discord_user_id FROM users WHERE leetcode_username = ?1",
-  ).bind(leetcodeUsername).first();
-
-  if (existingUsername && existingUsername.discord_user_id !== link.discord_user_id) {
-    return json({ ok: false, error: "That LeetCode account is already linked to another Discord account." }, 409);
-  }
-
-  if (existingUser) {
-    await env.DB.prepare(
-      "UPDATE users SET leetcode_username = ?1, updated_at = ?2 WHERE discord_user_id = ?3",
-    ).bind(leetcodeUsername, now, link.discord_user_id).run();
-  } else {
-    await env.DB.prepare(
-      "INSERT INTO users (id, discord_user_id, leetcode_username, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-    ).bind(link.discord_user_id, link.discord_user_id, leetcodeUsername, now, now).run();
-  }
-
-  const consumed = await env.DB.prepare(
-    "UPDATE link_codes SET used_at = ?1 WHERE code = ?2 AND used_at IS NULL AND expires_at > ?3",
-  ).bind(now, code, now).run();
-
-  if (consumed.meta?.changes !== 1) {
-    return json({ ok: false, error: "That link code was used by another request. Please generate a new one." }, 409);
-  }
-
-  const linkToken = randomToken();
-  const tokenHash = await sha256Hex(linkToken);
-
-  await env.DB.prepare(
-    "DELETE FROM link_tokens WHERE discord_user_id = ?1",
-  ).bind(link.discord_user_id).run();
-
-  await env.DB.prepare(
-    "INSERT INTO link_tokens (token_hash, discord_user_id, created_at) VALUES (?1, ?2, ?3)",
-  ).bind(tokenHash, link.discord_user_id, now).run();
-
-  return json({
-    ok: true,
-    leetcodeUsername,
-    linkToken,
-    restored: Boolean(existingUser),
-    message: existingUser
-      ? "Existing LeetMesh link restored successfully."
-      : "LeetCode account linked successfully.",
-  });
+function escapeDiscordMarkdown(value) {
+  return value.replace(/[\\`*_~<>{}[\]()#+\-|!]/g, "\\$&");
 }
 
-
-
-async function handleExtensionTokenUnlink(request, env) {
-  if (!env.DB) {
-    return json({ ok: false, error: "Database is not configured." }, 500);
-  }
-
-  let body;
-  try { body = await request.json(); } catch {
-    return json({ ok: false, error: "Invalid JSON." }, 400);
-  }
-
-  const token = typeof body.linkToken === "string" ? body.linkToken.trim() : "";
-  if (!/^[0-9a-f]{64}$/i.test(token)) {
-    return json({ ok: false, error: "Your link session is invalid. Link the account again from Discord." }, 401);
-  }
-
-  const tokenHash = await sha256Hex(token);
-  const tokenRow = await env.DB.prepare(
-    "SELECT discord_user_id FROM link_tokens WHERE token_hash = ?1",
-  ).bind(tokenHash).first();
-
-  if (!tokenRow) {
-    return json({ ok: false, error: "Your link session has expired or was revoked. Link the account again from Discord." }, 401);
-  }
-
-  const user = await env.DB.prepare(
-    "SELECT leetcode_username FROM users WHERE discord_user_id = ?1",
-  ).bind(tokenRow.discord_user_id).first();
-
-  if (!user) {
-    await env.DB.prepare(
-      "DELETE FROM link_tokens WHERE token_hash = ?1",
-    ).bind(tokenHash).run();
-    return json({ ok: false, error: "The Discord account is no longer linked." }, 404);
-  }
-
-  await env.DB.prepare(
-    "DELETE FROM users WHERE discord_user_id = ?1",
-  ).bind(tokenRow.discord_user_id).run();
-  await env.DB.prepare(
-    "DELETE FROM link_tokens WHERE token_hash = ?1",
-  ).bind(tokenHash).run();
-  await env.DB.prepare(
-    "DELETE FROM link_codes WHERE discord_user_id = ?1",
-  ).bind(tokenRow.discord_user_id).run();
-  await env.DB.prepare(
-    "DELETE FROM activity WHERE discord_user_id = ?1",
-  ).bind(tokenRow.discord_user_id).run();
-
-  return json({
-    ok: true,
-    leetcodeUsername: user.leetcode_username,
-    message: "LeetCode account unlinked successfully.",
-  });
-}
-
-async function handleIdentityExport(request, env, ctx) {
-  if (!env.IDENTITY_API_SECRET) {
-    return json({ ok: false, error: "Identity API is not configured." }, 503);
-  }
-
-  const authorization = request.headers.get("Authorization") || "";
-  if (authorization !== `Bearer ${env.IDENTITY_API_SECRET}`) {
-    return json({ ok: false, error: "Unauthorized." }, 401);
-  }
-
-  const cache = caches.default;
-  const cacheKey = new Request(new URL("/api/identity", request.url).toString(), {
-    method: "GET",
-  });
-
-  const cached = await cache.match(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  if (!env.DB) {
-    return json({ ok: false, error: "Database is not configured." }, 500);
-  }
-
-  const result = await env.DB.prepare(
-    "SELECT discord_user_id AS discordUserId, leetcode_username AS leetcodeUsername FROM users WHERE leetcode_username IS NOT NULL ORDER BY discord_user_id",
-  ).all();
-
-  const response = json({
-    ok: true,
-    users: result.results || [],
-  }, 200, {
-    "Cache-Control": `public, max-age=${IDENTITY_CACHE_TTL_SECONDS}`,
-  });
-
-  ctx.waitUntil(cache.put(cacheKey, response.clone()));
-  return response;
-}
-
-async function handleActivityHeartbeat(request, env) {
-  if (!env.DB) {
-    return json({ ok: false, error: "Database is not configured." }, 500);
-  }
-
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ ok: false, error: "Invalid JSON." }, 400);
-  }
-
-  const linkToken = typeof body.linkToken === "string" ? body.linkToken.trim() : "";
-  const leetcodeUsername =
-    typeof body.leetcodeUsername === "string"
-      ? body.leetcodeUsername.trim()
-      : "";
-  const problemSlug = typeof body.problemSlug === "string" ? body.problemSlug.trim() : "";
-  const problemTitle = typeof body.problemTitle === "string" ? body.problemTitle.trim() : "";
-  const problemTags = Array.isArray(body.problemTags)
-    ? body.problemTags
-        .filter((tag) => tag && typeof tag.name === "string")
-        .slice(0, 10)
-        .map((tag) => ({ name: tag.name, slug: typeof tag.slug === "string" ? tag.slug : "" }))
-    : [];
-
-  if (!/^[0-9a-f]{64}$/i.test(linkToken)) {
-    return json({ ok: false, error: "Invalid link session." }, 401);
-  }
-
-  if (!/^[A-Za-z0-9_-]{1,100}$/.test(leetcodeUsername)) {
-    return json({ ok: false, error: "Invalid LeetCode username." }, 400);
-  }
-
-  if (!/^[a-z0-9-]{1,120}$/.test(problemSlug)) {
-    return json({ ok: false, error: "Invalid problem." }, 400);
-  }
-
-  if (!problemTitle || problemTitle.length > 200) {
-    return json({ ok: false, error: "Invalid problem title." }, 400);
-  }
-
-  const tokenHash = await sha256Hex(linkToken);
-  const tokenRow = await env.DB.prepare(
-    "SELECT discord_user_id FROM link_tokens WHERE token_hash = ?1",
-  ).bind(tokenHash).first();
-
-  if (!tokenRow) {
-    return json({ ok: false, error: "Your link session has expired or was revoked." }, 401);
-  }
-
-  const user = await env.DB.prepare(
-    "SELECT leetcode_username FROM users WHERE discord_user_id = ?1",
-  ).bind(tokenRow.discord_user_id).first();
-
-  if (!user) {
-    return json({ ok: false, error: "Your account is no longer linked." }, 401);
-  }
-
-  if (user.leetcode_username !== leetcodeUsername) {
-    const usernameOwner = await env.DB.prepare(
-      "SELECT discord_user_id FROM users WHERE leetcode_username = ?1 AND discord_user_id != ?2",
-    ).bind(leetcodeUsername, tokenRow.discord_user_id).first();
-
-    if (usernameOwner) {
-      return json({
-        ok: false,
-        error: "That LeetCode username is already linked to another Discord account.",
-      }, 409);
-    }
-
-    await env.DB.prepare(
-      "UPDATE users SET leetcode_username = ?1, updated_at = ?2 WHERE discord_user_id = ?3",
-    ).bind(
-      leetcodeUsername,
-      Math.floor(Date.now() / 1000),
-      tokenRow.discord_user_id,
-    ).run();
-  }
-
-  const now = Math.floor(Date.now() / 1000);
-  await env.DB.prepare(
-    `INSERT INTO activity (discord_user_id, leetcode_username, problem_slug, problem_title, problem_tags, last_seen)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-     ON CONFLICT(discord_user_id) DO UPDATE SET
-       leetcode_username = excluded.leetcode_username,
-       problem_slug = excluded.problem_slug,
-       problem_title = excluded.problem_title,
-       problem_tags = excluded.problem_tags,
-       last_seen = excluded.last_seen`,
-  ).bind(
-    tokenRow.discord_user_id,
-    leetcodeUsername,
-    problemSlug,
-    problemTitle,
-    JSON.stringify(problemTags),
-    now,
-  ).run();
-
-  return json({
-    ok: true,
-    lastSeen: now,
-    leetcodeUsername,
-  });
-}
-async function getActivityPanelContent(env) {
-  if (!env.DB) {
-    return "**LeetMesh Activity**\n\nLeetMesh database is not configured yet.";
-  }
-
-  const cutoff = Math.floor(Date.now() / 1000) - ACTIVITY_ACTIVE_WINDOW_SECONDS;
+async function getActivityPanelContent(env, guildId) {
+  const now = unixNow();
+  const cutoff = now - ACTIVITY_ACTIVE_WINDOW_SECONDS;
   const rows = await env.DB.prepare(
-    `SELECT discord_user_id, problem_slug, problem_title, problem_tags, last_seen
+    `SELECT activity.discord_user_id, problem_slug, problem_title, problem_tags, last_seen
      FROM activity
-     WHERE last_seen >= ?1
-     ORDER BY problem_title COLLATE NOCASE, last_seen DESC`
-  ).bind(cutoff).all();
+     JOIN link_credentials ON link_credentials.discord_user_id = activity.discord_user_id
+     WHERE last_seen >= ?1 AND link_credentials.guild_id = ?2 AND link_credentials.heartbeat_expires_at > ?3
+     ORDER BY problem_title COLLATE NOCASE, last_seen DESC`,
+  ).bind(cutoff, guildId, now).all();
 
-  const active = rows.results || [];
-  const now = Math.floor(Date.now() / 1000);
+  const active = (rows.results || []).filter(
+    (row) => isProblemSlug(row.problem_slug) && isDiscordId(row.discord_user_id),
+  );
 
   const lines = [
     "**LeetMesh Activity**",
@@ -721,8 +367,8 @@ async function getActivityPanelContent(env) {
 
         groups.set(row.problem_slug, {
           slug: row.problem_slug,
-          title: row.problem_title,
-          tags: tags.map((tag) => tag.name).filter(Boolean),
+          title: escapeDiscordMarkdown(formatProblemTitle(row.problem_title) || row.problem_slug),
+          tags: normalizeProblemTags(tags).map((tag) => escapeDiscordMarkdown(tag.name)),
           users: [],
         });
       }
@@ -764,6 +410,7 @@ async function discordBotRequest(env, path, options = {}, attempt = 0) {
   }
 
   const response = await fetch("https://discord.com/api/v10" + path, {
+    redirect: "error",
     ...options,
     headers: {
       "Authorization": `Bot ${env.DISCORD_BOT_TOKEN}`,
@@ -794,15 +441,25 @@ async function discordBotRequest(env, path, options = {}, attempt = 0) {
   }
 
   if (!response.ok) {
-    throw new Error(
-      "Discord API request failed: " +
-        response.status +
-        " " +
-        (typeof body === "string" ? body : JSON.stringify(body)),
-    );
+    const error = new Error("Discord API request failed: " + response.status);
+    error.status = response.status;
+    error.discordCode = body?.code;
+    throw error;
   }
 
   return body;
+}
+
+async function checkDiscordMembership(env, guildId, discordUserId) {
+  if (!isDiscordId(discordUserId)) throw new Error("Invalid stored Discord user ID");
+
+  try {
+    await discordBotRequest(env, `/guilds/${guildId}/members/${discordUserId}`);
+    return true;
+  } catch (error) {
+    if (error.status === 404 && error.discordCode === 10007) return false;
+    throw error;
+  }
 }
 
 async function getActivityPanel(channelId, env) {
@@ -856,7 +513,7 @@ async function upsertActivityPanel(channelId, guildId, env) {
     throw new Error("LeetMesh database is not configured");
   }
 
-  const content = await getActivityPanelContent(env);
+  const content = await getActivityPanelContent(env, guildId);
   const payload = JSON.stringify({
     content,
     allowed_mentions: {
@@ -890,7 +547,7 @@ async function upsertActivityPanel(channelId, guildId, env) {
 
       return { created: false, messageId: panel.message_id };
     } catch (error) {
-      if (!String(error.message || error).includes("Discord API request failed: 404")) {
+      if (error.status !== 404) {
         throw error;
       }
 
@@ -952,7 +609,7 @@ async function createActivityPanelFromInteraction(interaction, env) {
   }
 
   try {
-    const content = await getActivityPanelContent(env);
+    const content = await getActivityPanelContent(env, interaction.guild_id);
     const message = await editOriginalInteractionResponse(interaction, env, {
       content,
       allowed_mentions: {
@@ -1024,19 +681,25 @@ async function buildActivityResponse(interaction, env) {
   }
 }
 
-async function refreshActivityPanels(env) {
-  if (!env.DB || !env.DISCORD_BOT_TOKEN) {
-    console.error("Activity panel refresh skipped: database or bot token is not configured");
-    return;
-  }
+function activityChannels(env) {
+  const channels = typeof env.ACTIVITY_CHANNEL_IDS === "string"
+    ? env.ACTIVITY_CHANNEL_IDS.split(",").map((channel) => channel.trim())
+    : [];
+  return new Set(channels.every(isDiscordId) ? channels : []);
+}
 
+async function refreshActivityPanels(env, guildId, approvedChannels) {
   const panels = await env.DB.prepare(
-    "SELECT channel_id, message_id FROM activity_panels WHERE message_id != ''",
-  ).all();
+    "SELECT channel_id, message_id FROM activity_panels WHERE guild_id = ?1 AND message_id != ''",
+  ).bind(guildId).all();
+  const approvedPanels = (panels.results || []).filter(
+    (panel) => approvedChannels.has(panel.channel_id) && isDiscordId(panel.message_id),
+  );
+  if (approvedPanels.length === 0) return;
 
-  const content = await getActivityPanelContent(env);
+  const content = await getActivityPanelContent(env, guildId);
 
-  for (const panel of panels.results || []) {
+  for (const panel of approvedPanels) {
     try {
       await discordBotRequest(
         env,
@@ -1056,13 +719,13 @@ async function refreshActivityPanels(env) {
       );
 
       await env.DB.prepare(
-        "UPDATE activity_panels SET updated_at = ?1 WHERE channel_id = ?2",
-      ).bind(Math.floor(Date.now() / 1000), panel.channel_id).run();
+        "UPDATE activity_panels SET updated_at = ?1 WHERE channel_id = ?2 AND guild_id = ?3 AND message_id = ?4",
+      ).bind(unixNow(), panel.channel_id, guildId, panel.message_id).run();
     } catch (error) {
-      if (String(error.message || error).includes("Discord API request failed: 404")) {
+      if (error.status === 404) {
         await env.DB.prepare(
-          "DELETE FROM activity_panels WHERE channel_id = ?1",
-        ).bind(panel.channel_id).run();
+          "DELETE FROM activity_panels WHERE channel_id = ?1 AND guild_id = ?2 AND message_id = ?3",
+        ).bind(panel.channel_id, guildId, panel.message_id).run();
       } else {
         console.error("Failed to refresh activity panel:", error);
       }
@@ -1070,8 +733,14 @@ async function refreshActivityPanels(env) {
   }
 }
 
+function duplicateInteraction() {
+  return ephemeralMessage("This interaction was already handled.");
+}
+
 async function handleDiscordInteraction(request, env, ctx) {
-  const rawBody = await request.text();
+  const received = await readBody(request, DISCORD_MAX_BODY_BYTES);
+  if (received.error) return errorResponse(received.error, received.status);
+  const rawBody = received.body;
 
   let valid;
   try {
@@ -1096,87 +765,130 @@ async function handleDiscordInteraction(request, env, ctx) {
     return json({ error: "Invalid JSON" }, 400);
   }
 
-  if (interaction.type === 1) {
+  if (interaction?.type === 1) {
     return json({ type: 1 });
   }
 
-  if (interaction.type === 2) {
-    const commandName = interaction.data?.name;
-
-    if (commandName === "link") {
-      const permissions = interaction.member?.permissions;
-      const isAdministrator =
-        typeof permissions === "string" &&
-        (BigInt(permissions) & (1n << 3n)) !== 0n;
-
-      if (!isAdministrator) {
-        return ephemeralMessage("Only Discord administrators can post the LeetMesh linking panel.");
-      }
-
-      return buildLinkPanelResponse();
-    }
-
-    if (commandName === "activity") {
-      ctx.waitUntil(
-        buildActivityResponse(interaction, env).catch((error) => {
-          console.error("LeetMesh /activity background error:", error);
-        }),
-      );
-
-      return json({ type: 5 });
-    }
-
-    return ephemeralMessage("That LeetMesh command is not implemented yet.");
+  if (interaction?.type !== 2 && interaction?.type !== 3) {
+    return errorResponse("Unsupported interaction type.", 400);
   }
 
-  if (interaction.type === 3) {
-    if (interaction.data?.custom_id === "leetmesh:generate_link") {
-      try {
-        const result = await generateLinkCode(interaction, env);
+  const guildId = env.DISCORD_GUILD_ID;
+  if (!isDiscordId(guildId)) {
+    return ephemeralMessage("LeetMesh is not configured for a Discord server.");
+  }
+  if (interaction.guild_id !== guildId) {
+    return ephemeralMessage("Use this LeetMesh integration in its configured Discord server.");
+  }
+  if (!isDiscordId(interaction.id) || !isDiscordId(interaction.member?.user?.id)) {
+    return ephemeralMessage("I could not identify the Discord interaction or server member.");
+  }
+  if (!env.DB) {
+    return ephemeralMessage("LeetMesh database is not configured yet.");
+  }
 
-        if (result.error) {
-          return ephemeralMessage(result.error);
-        }
+  try {
+    return interaction.type === 2
+      ? await handleDiscordCommand(interaction, env, ctx)
+      : await handleDiscordButton(interaction, env);
+  } catch (error) {
+    console.error("LeetMesh Discord interaction failed:", error);
+    return ephemeralMessage("I could not complete that action. Please try again.");
+  }
+}
 
-        return ephemeralMessage(
-          [
-            "**Your LeetMesh link code**",
-            "",
-            "`" + result.code + "`",
-            "",
-            "Enter this code in the LeetMesh browser extension.",
-            "Expires in **10 minutes**.",
-          ].join("\n"),
-        );
-      } catch (error) {
-        console.error("LeetMesh link button error:", error);
-        return ephemeralMessage("I could not generate your link code. Please try again.");
-      }
+async function handleDiscordCommand(interaction, env, ctx) {
+  const commandName = interaction.data?.name;
+
+  if (commandName === "link") {
+    const permissions = interaction.member?.permissions;
+    const isAdministrator =
+      typeof permissions === "string" && /^[0-9]{1,20}$/.test(permissions) &&
+      (BigInt(permissions) & (1n << 3n)) !== 0n;
+
+    if (!isAdministrator) {
+      return ephemeralMessage("Only Discord administrators can post the LeetMesh linking panel.");
     }
+    if (!hasLinkCodeSecret(env)) {
+      return ephemeralMessage("LeetMesh linking is not configured yet.");
+    }
+    if (!await acceptInteraction(env, interaction.id)) return duplicateInteraction();
 
+    return buildLinkPanelResponse();
+  }
+
+  if (commandName === "unlink") {
+    const result = await unlinkDiscordAccount(env, interaction.id, interaction.member.user.id);
+    if (result === "duplicate") return duplicateInteraction();
+    return ephemeralMessage(result === "unlinked"
+      ? "Your LeetMesh account was unlinked from this server."
+      : "You do not have a LeetMesh account linked in this server.");
+  }
+
+  if (commandName === "activity") {
+    if (!activityChannels(env).has(interaction.channel_id)) {
+      return ephemeralMessage("An administrator must approve this channel for the LeetMesh activity panel.");
+    }
+    if (!await acceptInteraction(env, interaction.id)) return duplicateInteraction();
+
+    ctx.waitUntil(
+      buildActivityResponse(interaction, env).catch((error) => {
+        console.error("LeetMesh /activity background error:", error);
+      }),
+    );
+
+    return json({ type: 5 });
+  }
+
+  return ephemeralMessage("That LeetMesh command is not implemented yet.");
+}
+
+async function handleDiscordButton(interaction, env) {
+  if (interaction.data?.custom_id !== "leetmesh:generate_link") {
     return ephemeralMessage("That LeetMesh button is not implemented yet.");
   }
 
-  return json({ error: "Unsupported interaction type" }, 400);
+  if (!hasLinkCodeSecret(env)) {
+    return ephemeralMessage("LeetMesh linking is not configured yet.");
+  }
+
+  const code = await generateLinkCode(env, interaction.id, interaction.member.user.id, interaction.guild_id);
+  if (!code) return duplicateInteraction();
+
+  return ephemeralMessage([
+    "**Your LeetMesh link code**",
+    "",
+    "`" + code + "`",
+    "",
+    "Enter this code in the LeetMesh browser extension to link or update your account.",
+    "Expires in **10 minutes**.",
+  ].join("\n"));
 }
+
+const EXTENSION_ROUTES = new Map([
+  ["/api/link/claim", handleLinkClaim],
+  ["/api/link/renew", (request, env, guildId) => handleLinkRenew(
+    request, env, guildId, (memberGuildId, memberId) => checkDiscordMembership(env, memberGuildId, memberId),
+  )],
+  ["/api/link/unlink", handleExtensionUnlink],
+  ["/api/activity/heartbeat", handleActivityHeartbeat],
+]);
 
 export default {
   async scheduled(_controller, env) {
-    await refreshActivityPanels(env);
+    const guildId = env.DISCORD_GUILD_ID;
+    if (!env.DB || !isDiscordId(guildId)) return;
+
+    const channels = activityChannels(env);
+    const tasks = [cleanEnrollmentData(env)];
+    if (env.DISCORD_BOT_TOKEN && channels.size > 0) {
+      tasks.push(refreshActivityPanels(env, guildId, channels));
+    }
+    await Promise.all(tasks);
   },
 
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-
-    if (request.method === "OPTIONS" && url.pathname === "/api/link/claim") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
-    if (request.method === "OPTIONS" && url.pathname === "/api/activity/heartbeat") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
-    if (request.method === "OPTIONS" && url.pathname === "/api/link/unlink") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
 
     if (request.method === "GET" && url.pathname === "/") {
       return json({
@@ -1197,20 +909,17 @@ export default {
       });
     }
 
-
-    if (request.method === "GET" && url.pathname === "/api/identity") {
-      return handleIdentityExport(request, env, ctx);
-    }
-
-    if (request.method === "POST" && url.pathname === "/api/link/claim") {
-      return handleLinkClaim(request, env);
-    }
-    if (request.method === "POST" && url.pathname === "/api/activity/heartbeat") {
-      return handleActivityHeartbeat(request, env);
-    }
-
-    if (request.method === "POST" && url.pathname === "/api/link/unlink") {
-      return handleExtensionTokenUnlink(request, env);
+    const extensionHandler = EXTENSION_ROUTES.get(url.pathname);
+    if (extensionHandler) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: CORS_HEADERS });
+      }
+      if (request.method === "POST") {
+        if (!env.DB || !isDiscordId(env.DISCORD_GUILD_ID)) {
+          return errorResponse("This LeetMesh deployment is not configured.", 503);
+        }
+        return extensionHandler(request, env, env.DISCORD_GUILD_ID);
+      }
     }
 
     if (request.method === "POST" && url.pathname === "/discord/interactions") {

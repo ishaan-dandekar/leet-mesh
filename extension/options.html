@@ -15,6 +15,14 @@
     input:focus { outline: 2px solid #4d62e8; border-color: transparent; }
     button { margin-top: 16px; padding: 11px 16px; border: 0; border-radius: 8px; background: #4d62e8; color: white; font: inherit; font-weight: 600; cursor: pointer; }
     button:disabled { opacity: .6; cursor: wait; }
+    h2 { margin: 26px 0 8px; font-size: 18px; }
+    h3 { margin: 0 0 4px; font-size: 16px; overflow-wrap: anywhere; }
+    ul { padding: 0; list-style: none; }
+    li { margin: 8px 0; padding: 14px; border: 1px solid #383d49; border-radius: 8px; }
+    code { color: #b6c2ff; overflow-wrap: anywhere; }
+    .community-status { margin: 6px 0 0; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .actions button { margin-top: 8px; padding: 6px 10px; background: #2d3445; }
     #status { min-height: 24px; margin-top: 14px; font-size: 14px; }
     .hint { font-size: 13px; color: #9298a6; }
     a { color: #9ba8ff; }
@@ -23,17 +31,26 @@
 <body>
   <main>
     <h1>LeetMesh settings</h1>
-    <p>Connect the extension to the LeetMesh backend operated by your Discord community. Ask a server administrator for its HTTPS Worker URL.</p>
+    <p>Add the address provided by each Discord community’s administrator.</p>
 
-    <form id="settingsForm">
+    <section aria-labelledby="savedCommunitiesHeading">
+      <h2 id="savedCommunitiesHeading">Saved communities</h2>
+      <p id="emptyCommunities">Loading communities…</p>
+      <ul id="communities"></ul>
+    </section>
+
+    <form id="settingsForm" aria-labelledby="addCommunityHeading">
+      <h2 id="addCommunityHeading">Add or update a community</h2>
       <label for="backendUrl">Community backend URL</label>
       <input id="backendUrl" name="backendUrl" type="url" inputmode="url" autocomplete="url" placeholder="https://your-worker.your-subdomain.workers.dev" required>
-      <p class="hint">Enter only the HTTPS origin, with no path. Saving asks Chrome to allow this extension to contact that server.</p>
-      <button id="save" type="submit">Save backend</button>
+      <p class="hint">Use the HTTPS origin from the server admin. Chrome asks for access when you save it.</p>
+      <label for="communityName">Community name (optional)</label>
+      <input id="communityName" name="communityName" type="text" maxlength="60">
+      <button id="save" type="submit" disabled>Save community</button>
     </form>
 
     <div id="status" role="status" aria-live="polite"></div>
-    <p class="hint">Your bot token stays in your community's Cloudflare Worker secret store. Do not enter it here.</p>
+    <p class="hint">Use the extension popup to link an account or change sharing for each community.</p>
     <p><a href="https://github.com/ishaan-dandekar/leet-mesh#self-host-a-community-backend" target="_blank" rel="noreferrer">Read the self-hosting guide</a></p>
   </main>
   <script src="backend-config.js"></script>

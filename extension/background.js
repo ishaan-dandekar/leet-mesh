@@ -1,4 +1,4 @@
-importScripts("backend-config.js");
+importScripts("backend-config.js", "link-session.js");
 
 const HEARTBEAT_ALARM = "leetmesh-heartbeat";
 const HEARTBEAT_MINUTES = 2;
@@ -21,6 +21,10 @@ const RECENT_PROBLEM_MAX_AGE_MS =
   RECENT_PROBLEM_MAX_AGE_MINUTES * 60 * 1000;
 const PROBLEM_TAGS_CACHE_KEY = "problemTagsCache";
 const PROBLEM_TAGS_CACHE_MAX_ENTRIES = 200;
+const MAX_CONCURRENT_HEARTBEATS = 4;
+const ACCOUNT_CHECK_MAX_AGE_MS = 5000;
+let visitsWrite = Promise.resolve();
+let activeHeartbeat;
 
 function getProblemFromTab(tab) {
   const url = tab?.url;
@@ -61,39 +65,49 @@ async function setRecentProblemVisits(recent) {
   });
 }
 
+function updateRecentProblemVisits(update) {
+  const result = visitsWrite.then(async () => {
+    const recent = await getRecentProblemVisits();
+    const next = update(recent);
+    if (next !== recent) await setRecentProblemVisits(next);
+    return next;
+  });
+  visitsWrite = result.catch(() => {});
+  return result;
+}
+
 async function rememberCurrentVisit(tab) {
+  const observedAt = Date.now();
   const problem = getProblemFromTab(tab);
 
   if (!problem || typeof tab.id !== "number") {
     return;
   }
 
-  try {
-    const window = await chrome.windows.get(tab.windowId);
+  // A visit starts while its tab is visible. Remember the account at that
+  // time so signing into another account cannot expose an old visit to it.
+  if (!tab.active || !(await chrome.windows.get(tab.windowId)).focused) return;
+  const communities = Object.values(await LeetMeshSession.getCommunities())
+    .filter((entry) => entry.session && !entry.session.revoked && entry.sharingSince !== null);
+  if (!communities.length) return;
+  const username = await LeetMeshSession.signedInUsername(tab.id);
+  if (!username || !communities.some(({ session }) => !session.leetcodeUsername || session.leetcodeUsername === username)) return;
 
-    // A problem counts as "visited" only when its tab is the visible
-    // active tab in the focused browser window.
-    if (!tab.active || !window.focused) {
-      return;
-    }
-  } catch {
-    return;
-  }
+  const current = await chrome.tabs.get(tab.id);
+  if (!current.active || current.windowId !== tab.windowId || current.url !== tab.url ||
+    !(await chrome.windows.get(tab.windowId)).focused) return;
 
-  const now = Date.now();
-  const recent = await getRecentProblemVisits();
-
-  const next = [
-    {
-      tabId: tab.id,
-      windowId: tab.windowId,
-      slug: problem.slug,
-      lastVisitedAt: now,
-    },
-    ...recent.filter((entry) => entry?.tabId !== tab.id),
-  ];
-
-  await setRecentProblemVisits(next);
+  const visit = {
+    tabId: tab.id,
+    windowId: tab.windowId,
+    slug: problem.slug,
+    lastVisitedAt: observedAt,
+    leetcodeUsername: username,
+  };
+  await updateRecentProblemVisits((recent) => {
+    if (recent.some((entry) => entry?.tabId === tab.id && entry.lastVisitedAt > observedAt)) return recent;
+    return [visit, ...recent.filter((entry) => entry?.tabId !== tab.id)];
+  });
 }
 
 async function rememberFocusedProblemTab(windowId) {
@@ -117,87 +131,32 @@ async function rememberFocusedProblemTab(windowId) {
   }
 }
 
-async function pruneRecentProblemVisits(openTabs) {
-  const recent = await getRecentProblemVisits();
-  const openTabIds = new Set(
-    openTabs
-      .map((tab) => tab.id)
-      .filter((tabId) => typeof tabId === "number"),
-  );
-
-  const now = Date.now();
-  const next = recent.filter(
-    (entry) =>
+function pruneRecentProblemVisits() {
+  return updateRecentProblemVisits((recent) => {
+    const now = Date.now();
+    const next = recent.filter((entry) => (
       typeof entry?.tabId === "number" &&
-      typeof entry?.lastVisitedAt === "number" &&
-      openTabIds.has(entry.tabId) &&
-      now - entry.lastVisitedAt <= RECENT_PROBLEM_MAX_AGE_MS,
-  );
-
-  if (next.length !== recent.length) {
-    await setRecentProblemVisits(next);
-  }
-
-  return next;
+      typeof entry.leetcodeUsername === "string" &&
+      Number.isFinite(entry.lastVisitedAt) && entry.lastVisitedAt <= now &&
+      now - entry.lastVisitedAt <= RECENT_PROBLEM_MAX_AGE_MS
+    ));
+    return next.length === recent.length ? recent : next;
+  });
 }
 
-async function getLastVisitedOpenProblem() {
+async function getLastVisitedOpenProblem(recent) {
   const openTabs = await chrome.tabs.query({});
-  const problemTabs = openTabs
-    .map((tab) => ({
-      tab,
-      problem: getProblemFromTab(tab),
-    }))
-    .filter((entry) => entry.problem);
-
-  if (problemTabs.length === 0) {
-    return null;
-  }
-
-  const recent = await pruneRecentProblemVisits(openTabs);
-  const visitByTabId = new Map();
-
-  for (const entry of recent) {
-    if (
-      typeof entry?.tabId === "number" &&
-      typeof entry?.lastVisitedAt === "number"
-    ) {
-      visitByTabId.set(entry.tabId, entry);
+  const byId = new Map(openTabs.map((tab) => [tab.id, tab]));
+  const newestFirst = [...recent].sort((a, b) => b.lastVisitedAt - a.lastVisitedAt);
+  for (const visit of newestFirst) {
+    const tab = byId.get(visit.tabId);
+    const problem = getProblemFromTab(tab);
+    // A tab ID can be reused. Check the original problem and window.
+    if (problem?.slug === visit.slug && tab?.windowId === visit.windowId) {
+      return { tab, problem, lastVisitedAt: visit.lastVisitedAt, leetcodeUsername: visit.leetcodeUsername };
     }
   }
-
-  const now = Date.now();
-  const candidates = [];
-
-  for (const { tab, problem } of problemTabs) {
-    const visit = visitByTabId.get(tab.id);
-
-    // A tab ID can be reused. Only trust the stored timestamp when it
-    // still refers to the same problem slug and window.
-    if (
-      !visit ||
-      visit.slug !== problem.slug ||
-      visit.windowId !== tab.windowId
-    ) {
-      continue;
-    }
-
-    const age = now - visit.lastVisitedAt;
-
-    if (age < 0 || age > RECENT_PROBLEM_MAX_AGE_MS) {
-      continue;
-    }
-
-    candidates.push({
-      tab,
-      problem,
-      lastVisitedAt: visit.lastVisitedAt,
-    });
-  }
-
-  candidates.sort((a, b) => b.lastVisitedAt - a.lastVisitedAt);
-
-  return candidates[0] || null;
+  return null;
 }
 
 async function getCachedProblemTags(slug) {
@@ -260,7 +219,7 @@ async function getProblemDetails(tab, problem) {
       type: "getCurrentProblemDetails",
     });
 
-    if (details?.ok && details.problem) {
+    if (details?.ok && details.problem?.slug === problem.slug) {
       result.title = details.problem.title || result.title;
       result.tags = Array.isArray(details.problem.tags)
         ? details.problem.tags
@@ -275,84 +234,111 @@ async function getProblemDetails(tab, problem) {
   return result;
 }
 
-async function sendHeartbeat() {
-  const stored = await chrome.storage.local.get([
-    "linkToken",
-    "leetcodeUsername",
-    "linkedBackendUrl",
-    "backendUrl",
-  ]);
+async function sameProblemTab(tab, problem) {
+  const currentTab = await chrome.tabs.get(tab.id);
+  return currentTab.windowId === tab.windowId && getProblemFromTab(currentTab)?.slug === problem.slug;
+}
 
-  if (!stored.linkToken || !stored.leetcodeUsername) {
-    return;
-  }
+async function accountMatchesVisit(visit) {
+  const username = await LeetMeshSession.signedInUsername(visit.tab.id);
+  return username === visit.leetcodeUsername && await sameProblemTab(visit.tab, visit.problem);
+}
 
-  const backendUrl = stored.linkedBackendUrl || stored.backendUrl;
-  if (!backendUrl) return;
-
-  let normalizedBackendUrl;
-  try {
-    normalizedBackendUrl = LeetMeshConfig.normalizeBackendUrl(backendUrl);
-  } catch {
-    return;
-  }
-
-  const permission = LeetMeshConfig.originPermission(normalizedBackendUrl);
-  if (!(await chrome.permissions.contains({ origins: [permission] }))) return;
-
-  const lastVisited = await getLastVisitedOpenProblem();
-  if (!lastVisited) {
-    return;
-  }
-
-  const problem = await getProblemDetails(lastVisited.tab, lastVisited.problem);
-
-  try {
-    const response = await fetch(
-      normalizedBackendUrl + "/api/activity/heartbeat",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          linkToken: stored.linkToken,
-          leetcodeUsername: stored.leetcodeUsername,
-          problemSlug: problem.slug,
-          problemTitle: problem.title,
-          problemTags: problem.tags,
-        }),
-      },
-    );
-
-    if (!response.ok) {
-      console.warn(
-        "LeetMesh heartbeat failed:",
-        response.status,
-        response.statusText,
-      );
-
-      if (response.status === 401) {
-        await chrome.storage.local.remove([
-          "linkToken",
-          "leetcodeUsername",
-          "linkedBackendUrl",
-          "linkedAt",
-        ]);
-      }
-      return;
+function publishActivity(entry, visit, problem, checkedAt) {
+  return LeetMeshSession.requestBackend(entry.backendUrl, "/api/activity/heartbeat", {
+    heartbeatToken: entry.session.heartbeatToken,
+    problemSlug: problem.slug,
+    problemTitle: problem.title,
+    problemTags: problem.tags,
+  }, async () => {
+    if (checkedAt === null || Date.now() - checkedAt > ACCOUNT_CHECK_MAX_AGE_MS) {
+      if (!(await accountMatchesVisit(visit))) return false;
+    } else if (!(await sameProblemTab(visit.tab, problem))) {
+      return false;
     }
+    const latest = await LeetMeshSession.currentCommunity(entry);
+    const age = Date.now() - visit.lastVisitedAt;
+    return Boolean(latest && !latest.session.revoked &&
+      age >= 0 && age <= RECENT_PROBLEM_MAX_AGE_MS &&
+      latest.session.leetcodeUsername === visit.leetcodeUsername &&
+      latest.session.heartbeatToken === entry.session.heartbeatToken);
+  });
+}
 
-    const body = await response.json();
-    if (body?.ok && body.leetcodeUsername) {
-      await chrome.storage.local.set({
-        leetcodeUsername: body.leetcodeUsername,
-      });
-    }
-  } catch {
-    // Ignore transient network/navigation failures.
+async function sendToCommunity(entry, visit, problem, checkedAt) {
+  const { session } = entry;
+  if (!session.heartbeatToken || session.heartbeatExpiresAt <= Date.now() / 1000) {
+    const renewed = await LeetMeshSession.renew(entry);
+    if (renewed) await publishActivity(renewed, visit, problem, null);
+    return;
+  }
+
+  const result = await publishActivity(entry, visit, problem, checkedAt);
+  if (result?.status === 401) {
+    const renewed = await LeetMeshSession.renew(entry);
+    if (renewed) await publishActivity(renewed, visit, problem, null);
   }
 }
+
+async function heartbeatTick() {
+  const recent = await pruneRecentProblemVisits();
+  const entries = Object.values(await LeetMeshSession.getCommunities())
+    .filter((entry) => entry.session && !entry.session.revoked && entry.sharingSince !== null);
+  if (!entries.length) return;
+
+  const visit = await getLastVisitedOpenProblem(recent);
+  if (!visit) return;
+  const destinations = entries.filter((entry) => (
+    (!entry.session.leetcodeUsername || entry.session.leetcodeUsername === visit.leetcodeUsername) &&
+    entry.backendUrl === entry.session.backendUrl &&
+    entry.sharingSince < visit.lastVisitedAt
+  ));
+  if (!destinations.length) return;
+
+  const problem = await getProblemDetails(visit.tab, visit.problem);
+  if (!(await accountMatchesVisit(visit))) return;
+  const checkedAt = Date.now();
+
+  let next = 0;
+  const workers = Math.min(MAX_CONCURRENT_HEARTBEATS, destinations.length);
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (next < destinations.length) {
+      const entry = destinations[next++];
+      // Local permissions and remote availability are independent per origin.
+      await sendToCommunity(entry, visit, problem, checkedAt).catch(() => {});
+    }
+  }));
+}
+
+function sendHeartbeat() {
+  activeHeartbeat ??= heartbeatTick().finally(() => { activeHeartbeat = undefined; });
+  return activeHeartbeat;
+}
+
+const browserActions = {
+  "leetmesh:get-state": () => LeetMeshSession.currentState(),
+  "leetmesh:add-server": (message) => LeetMeshSession.addServer(message),
+  "leetmesh:claim": (message) => LeetMeshSession.claimLink(message),
+  "leetmesh:set-sharing": (message) => LeetMeshSession.setSharing(message),
+  "leetmesh:unlink": (message) => LeetMeshSession.unlink(message),
+  "leetmesh:remove-server": (message) => LeetMeshSession.removeServer(message),
+};
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (
+    sender.url !== chrome.runtime.getURL("popup.html") &&
+    sender.url !== chrome.runtime.getURL("options.html")
+  ) {
+    return false;
+  }
+
+  if (!Object.hasOwn(browserActions, message?.type)) return false;
+  Promise.resolve().then(() => browserActions[message.type](message)).then(
+    (data) => sendResponse({ ok: true, ...data }),
+    (error) => sendResponse({ ok: false, error: error.message || "LeetMesh could not complete the request." }),
+  );
+  return true;
+});
 
 chrome.runtime.onInstalled.addListener(() => {
   ensureHeartbeatAlarm().catch(() => {});
@@ -380,13 +366,11 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 });
 
-chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const recent = await getRecentProblemVisits();
-  const next = recent.filter((entry) => entry?.tabId !== tabId);
-
-  if (next.length !== recent.length) {
-    setRecentProblemVisits(next).catch(() => {});
-  }
+chrome.tabs.onRemoved.addListener((tabId) => {
+  updateRecentProblemVisits((recent) => {
+    const next = recent.filter((entry) => entry?.tabId !== tabId);
+    return next.length === recent.length ? recent : next;
+  }).catch(() => {});
 });
 
 chrome.windows.onFocusChanged.addListener((windowId) => {

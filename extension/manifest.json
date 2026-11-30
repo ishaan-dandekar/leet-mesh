@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "LeetMesh",
   "version": "1.0.0",
-  "description": "LeetCode activity companion for LeetMesh communities.",
+  "description": "Share your recent LeetCode problem activity with the Discord communities you choose.",
   "permissions": [
     "storage",
     "alarms"

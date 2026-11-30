@@ -1,108 +1,154 @@
 const form = document.getElementById("settingsForm");
 const urlInput = document.getElementById("backendUrl");
+const nameInput = document.getElementById("communityName");
 const saveButton = document.getElementById("save");
 const statusEl = document.getElementById("status");
-let currentSettings = null;
+const emptyCommunities = document.getElementById("emptyCommunities");
+const list = document.getElementById("communities");
 
-saveButton.disabled = true;
+let communities = [];
+let ready = false;
+let busy = false;
+let viewRequest = 0;
 
-function setStatus(message) {
-  statusEl.textContent = message;
+async function request(type, data = {}) {
+  const response = await chrome.runtime.sendMessage({ type, ...data });
+  if (!response?.ok) {
+    throw new Error(response?.error || "Could not complete the request.");
+  }
+  return response;
 }
 
-async function loadSettings() {
-  await LeetMeshConfig.getConfiguredBackendUrl();
-  const stored = await chrome.storage.local.get(["backendUrl", "linkToken", "linkedBackendUrl"]);
-  currentSettings = stored;
-  if (stored.backendUrl) urlInput.value = stored.backendUrl;
-
-  if (stored.linkToken && stored.linkedBackendUrl) {
-    const permission = LeetMeshConfig.originPermission(stored.linkedBackendUrl);
-    const hasAccess = await chrome.permissions.contains({ origins: [permission] });
-    setStatus(
-      hasAccess
-        ? `This browser is linked to ${stored.linkedBackendUrl}. Unlink it before changing communities.`
-        : `This browser is linked to ${stored.linkedBackendUrl}. Save this URL to restore access, then unlink before changing communities.`,
-    );
-  }
-
-  saveButton.disabled = false;
+function actionButton(text, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = text;
+  button.disabled = busy;
+  button.addEventListener("click", action);
+  return button;
 }
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
+function renderCommunity(community) {
+  const item = document.createElement("li");
+  const name = document.createElement("h3");
+  name.textContent = community.name || new URL(community.backendUrl).host;
+  const url = document.createElement("code");
+  url.dir = "ltr";
+  url.textContent = community.backendUrl;
+  const status = document.createElement("p");
+  status.className = "community-status";
+  status.textContent = community.linkId
+    ? `Linked as ${community.leetcodeUsername || "unknown"} · ${community.sharingEnabled ? "Sharing enabled" : "Sharing paused"}`
+    : "Ready to link in the popup.";
+  if (community.revoked) status.textContent = "Sharing paused · Relink needed.";
+  if (!community.hasAccess) status.textContent += " · Chrome access needed";
 
-  if (!currentSettings) {
-    setStatus("Settings are still loading. Try again in a moment.");
-    return;
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  actions.append(actionButton("Edit name", () => {
+    urlInput.value = community.backendUrl;
+    nameInput.value = community.name || "";
+    nameInput.focus();
+  }));
+  if (!community.hasAccess) {
+    actions.append(actionButton("Restore access", () => saveCommunity(community.backendUrl)));
+  }
+  if (!community.linkId) {
+    actions.append(actionButton("Remove", () => removeCommunity(community.backendUrl)));
   }
 
-  let backendUrl;
+  item.append(name, url, status, actions);
+  return item;
+}
+
+function render() {
+  list.replaceChildren(...communities.map(renderCommunity));
+  emptyCommunities.hidden = communities.length > 0;
+  emptyCommunities.textContent = ready ? "No communities saved yet." : "Loading communities…";
+  saveButton.disabled = busy || !ready;
+  urlInput.disabled = busy;
+  nameInput.disabled = busy;
+}
+
+async function refreshCommunities() {
+  const view = ++viewRequest;
+  const state = await request("leetmesh:get-state");
+  if (view !== viewRequest) return;
+  communities = state.communities;
+  ready = true;
+  render();
+}
+
+function showError(error) {
+  statusEl.textContent = error.message || "Could not load your LeetMesh settings.";
+}
+
+async function performAction(pendingMessage, action) {
+  busy = true;
+  render();
+  statusEl.textContent = pendingMessage;
+
+  try {
+    statusEl.textContent = await action();
+  } catch (error) {
+    showError(error);
+  } finally {
+    await refreshCommunities().catch(showError);
+    busy = false;
+    render();
+  }
+}
+
+function saveCommunity(backendUrl, name) {
+  if (busy || !ready) return;
+
   let permissionRequest;
   try {
-    backendUrl = LeetMeshConfig.normalizeBackendUrl(urlInput.value);
-    const currentUrl = currentSettings.linkedBackendUrl || currentSettings.backendUrl;
-
-    if (currentSettings.linkToken && currentUrl) {
-      const linkedOrigin = LeetMeshConfig.normalizeBackendUrl(currentUrl);
-      if (backendUrl !== linkedOrigin) {
-        throw new Error("Unlink this browser from its current community before changing the backend.");
-      }
-    }
-
-    // Request before any await so Chrome associates the prompt with this Save click.
+    // Chrome requires the permission request to start in the click or submit handler.
     permissionRequest = chrome.permissions.request({
       origins: [LeetMeshConfig.originPermission(backendUrl)],
     });
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : "Could not validate the backend URL.");
+    showError(error);
     return;
   }
 
-  saveButton.disabled = true;
-  setStatus("Checking server access…");
+  performAction("Checking Chrome access…", async () => {
+    if (!(await permissionRequest)) throw new Error("Chrome did not grant access to that server.");
+    const data = name === undefined ? { backendUrl } : { backendUrl, name };
+    await request("leetmesh:add-server", data);
+    if (name !== undefined) form.reset();
+    const host = new URL(backendUrl).host;
+    return name === undefined ? `Restored access to ${host}.` : `Saved ${host}.`;
+  });
+}
 
+function removeCommunity(backendUrl) {
+  if (busy) return;
+  performAction("Removing community…", async () => {
+    await request("leetmesh:remove-server", { backendUrl });
+    return `Removed ${new URL(backendUrl).host}.`;
+  });
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
   try {
-    const granted = await permissionRequest;
-    if (!granted) throw new Error("Chrome did not grant access to that server. You can try again when ready.");
-
-    const stored = await chrome.storage.local.get(["backendUrl", "linkToken", "linkedBackendUrl"]);
-    const latestCurrentUrl = stored.linkedBackendUrl || stored.backendUrl;
-    if (stored.linkToken && latestCurrentUrl) {
-      const latestLinkedOrigin = LeetMeshConfig.normalizeBackendUrl(latestCurrentUrl);
-      if (backendUrl !== latestLinkedOrigin) {
-        throw new Error("Unlink this browser from its current community before changing the backend.");
-      }
-    }
-
-    await chrome.storage.local.set({ backendUrl });
-    currentSettings = { ...stored, backendUrl };
-
-    const previousUrl = stored.backendUrl;
-    if (previousUrl) {
-      try {
-        const previousOrigin = LeetMeshConfig.normalizeBackendUrl(previousUrl);
-        if (previousOrigin !== backendUrl && previousOrigin !== stored.linkedBackendUrl) {
-          const removed = await chrome.permissions.remove({
-            origins: [LeetMeshConfig.originPermission(previousOrigin)],
-          });
-          if (!removed) {
-            setStatus(`Saved ${new URL(backendUrl).host}, but Chrome kept access to the previous server.`);
-            return;
-          }
-        }
-      } catch {
-        setStatus(`Saved ${new URL(backendUrl).host}, but Chrome could not remove the previous server permission.`);
-        return;
-      }
-    }
-
-    setStatus(`Saved. LeetMesh can now contact ${new URL(backendUrl).host}.`);
+    const backendUrl = LeetMeshConfig.normalizeBackendUrl(urlInput.value);
+    saveCommunity(backendUrl, nameInput.value.trim());
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : "Could not save the backend URL.");
-  } finally {
-    saveButton.disabled = false;
+    showError(error);
   }
 });
 
-loadSettings().catch(() => setStatus("Could not load LeetMesh settings."));
+function handleCommunityChange() {
+  if (!busy) refreshCommunities().catch(showError);
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.communityLinks) handleCommunityChange();
+});
+chrome.permissions.onAdded.addListener(handleCommunityChange);
+chrome.permissions.onRemoved.addListener(handleCommunityChange);
+
+refreshCommunities().catch(showError);

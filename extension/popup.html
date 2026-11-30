@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LeetMesh</title>
   <style>
+    :root { color-scheme: dark; }
     body {
       margin: 0;
-      width: 320px;
+      width: 352px;
       padding: 18px;
       box-sizing: border-box;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -17,7 +18,7 @@
     h1 { font-size: 18px; margin: 0 0 8px; }
     p { margin: 6px 0 14px; color: #b7bbc5; line-height: 1.4; }
     label { display: block; font-size: 12px; margin: 12px 0 6px; color: #b7bbc5; }
-    input {
+    input, select {
       width: 100%;
       box-sizing: border-box;
       padding: 10px 11px;
@@ -27,7 +28,7 @@
       color: #f4f5f7;
       outline: none;
     }
-    input:focus { border-color: #4D62E8; }
+    input:focus, select:focus { border-color: #4D62E8; }
     button {
       width: 100%;
       margin-top: 14px;
@@ -56,6 +57,15 @@
       color: #b7bbc5;
     }
     .user { color: #ffffff; font-weight: 600; }
+    .destination {
+      margin: 12px 0;
+      padding: 10px 12px;
+      border: 1px solid #383d49;
+      border-radius: 8px;
+      background: #191c23;
+      overflow-wrap: anywhere;
+    }
+    .destination code { display: block; margin-top: 4px; color: #b6c2ff; }
     .footer {
       margin-top: 16px;
       padding-top: 12px;
@@ -72,7 +82,7 @@
     .footer a:hover { text-decoration: underline; }
     .settings-link {
       display: inline-block;
-      margin: 0 0 14px;
+      margin: 0;
       color: #9ba8ff;
       font-size: 12px;
     }
@@ -80,40 +90,43 @@
 </head>
 <body>
   <h1>LeetMesh</h1>
-  <a class="settings-link" href="#" id="configureBackend">Configure community backend</a>
-  <p class="hint" id="backendStatus"></p>
-
-  <div id="linkedView" class="hidden">
-    <p>Your browser is linked to:</p>
-    <div id="linkedUsername" class="user"></div>
-    <label>Current problem</label>
-    <div id="linkedProblem" class="user">Checking…</div>
-    <p class="hint">This is the LeetCode problem currently active in this tab.</p>
-    <button id="unlink" class="danger">Unlink account</button>
-    <p class="hint">This removes the current Discord ↔ LeetCode pairing. You can link again afterward.</p>
+  <a class="settings-link" href="options.html" id="manageCommunities">Manage communities</a>
+  <p class="hint" id="communityHint" role="status">Loading communities…</p>
+  <div id="communityPicker" class="hidden">
+    <label for="community">Discord community</label>
+    <select id="community"></select>
   </div>
 
-  <div id="linkView">
-    <p>Link this browser's signed-in LeetCode account to your Discord account.</p>
+  <div id="communityDetails" class="hidden">
+    <div class="destination">
+      <div id="communityName" class="user"></div>
+      <code id="communityOrigin" dir="ltr"></code>
+    </div>
+    <p id="accessStatus" class="hint" role="status"></p>
+    <div id="linkedView" class="hidden">
+      <p>Linked LeetCode account <span id="linkedUsername" class="user"></span></p>
+      <p class="hint" id="linkedStatus" role="status"></p>
+      <button id="toggleSharing">Enable sharing</button>
+      <p class="hint">When enabled, new problem visits can appear in this community’s Discord activity panel.</p>
+      <button id="relink">Relink account</button>
+      <button id="unlink" class="danger">Unlink account</button>
+      <p class="hint">Unlinking removes the pairing in this community.</p>
+    </div>
 
-    <label for="code">Discord /link code</label>
-    <input id="code" maxlength="8" autocomplete="off" placeholder="ABCDEFGH">
-
-    <label>Detected LeetCode account</label>
-    <div id="username" class="user">Checking…</div>
-    <p class="hint">If your LeetCode account is not detected, reload the problem page, then close and reopen the LeetMesh popup.</p>
-
-    <label>Current problem</label>
-    <div id="problem" class="user">Checking…</div>
-    <p class="hint">This is the LeetCode problem currently open in this tab.</p>
-
-    <button id="link" disabled>Link account</button>
-    <p class="hint">Run <strong>/link</strong> from the Discord account you want to connect. To unlink later, use the <strong>Unlink account</strong> button shown after linking.</p>
+    <form id="linkView" class="hidden">
+      <p>Send the code from this community’s admin-posted Discord linking panel.</p>
+      <label for="code">Discord link code</label>
+      <input id="code" maxlength="8" autocomplete="off" required placeholder="ABCDEFGH">
+      <label>Detected LeetCode account</label>
+      <div id="username" class="user">Checking…</div>
+      <p class="hint" id="linkHelp"></p>
+      <button id="link" type="submit" disabled>Link account</button>
+      <button id="cancelRelink" type="button" class="hidden">Cancel relink</button>
+      <p class="hint">In its Discord linking channel, click <strong>Generate Link Code</strong> on the panel.</p>
+    </form>
   </div>
 
-
-  <div id="status"></div>
-
+  <div id="status" role="status" aria-live="polite"></div>
 
   <div class="footer">
     <div>LeetMesh · v1.0.0</div>
@@ -121,7 +134,6 @@
     <div><a href="https://www.linkedin.com/in/ishaan-dandekar/" target="_blank" rel="noreferrer">LinkedIn</a> · <a href="https://github.com/ishaan-dandekar" target="_blank" rel="noreferrer">GitHub</a></div>
   </div>
 
-  <script src="backend-config.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

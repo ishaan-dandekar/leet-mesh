@@ -13,6 +13,11 @@ const applicationId = process.env.DISCORD_APPLICATION_ID;
 const botToken = process.env.DISCORD_BOT_TOKEN;
 const guildId = process.env.DISCORD_GUILD_ID;
 
+if (!/^[1-9][0-9]{16,19}$/.test(guildId) || BigInt(guildId) > 18446744073709551615n) {
+  console.error("DISCORD_GUILD_ID must be a Discord server ID.");
+  process.exit(1);
+}
+
 const commands = JSON.parse(
   await readFile(new URL("../commands.json", import.meta.url), "utf8"),
 );

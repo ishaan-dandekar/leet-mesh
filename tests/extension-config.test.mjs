@@ -53,27 +53,61 @@ test("rejects non-HTTPS, credentialed, and path-based backend URLs", () => {
   }
 });
 
-test("reads and normalizes the configured backend", async () => {
+test("migrates a configured backend into an unlinked community", async () => {
   const config = loadConfig({ backendUrl: "https://mesh.example.workers.dev/" });
-  assert.equal(await config.getConfiguredBackendUrl(), "https://mesh.example.workers.dev");
+  const communities = await config.getCommunities();
+  const origin = "https://mesh.example.workers.dev";
+  assert.deepEqual(Object.keys(communities), [origin]);
+  assert.equal(communities[origin].backendUrl, origin);
+  assert.equal(communities[origin].session, null);
 });
 
 test("ignores an invalid stored backend URL", async () => {
   const config = loadConfig({ backendUrl: "http://mesh.example.workers.dev" });
-  assert.equal(await config.getConfiguredBackendUrl(), null);
+  assert.deepEqual(Object.keys(await config.getCommunities()), []);
 });
 
-test("migrates an existing link to its previous backend without setting a default for new users", async () => {
+test("resolves a legacy link to its previous backend without setting a default for new users", async () => {
   const freshConfig = loadConfig();
-  assert.equal(await freshConfig.getConfiguredBackendUrl(), null);
+  assert.deepEqual(Object.keys(await freshConfig.getCommunities()), []);
 
-  const values = { linkToken: "existing-token" };
+  const values = { linkToken: "a".repeat(64), leetcodeUsername: "linked-user" };
   const config = loadConfig(values);
-  assert.equal(
-    await config.getConfiguredBackendUrl(),
-    "https://leetmesh.ishaan-dandekar.workers.dev",
-  );
-  assert.equal(values.linkedBackendUrl, values.backendUrl);
+  const communities = await config.getCommunities();
+  const origin = "https://leetmesh.ishaan-dandekar.workers.dev";
+  assert.deepEqual(Object.keys(communities), [origin]);
+  assert.equal(communities[origin].backendUrl, origin);
+  assert.equal(communities[origin].session.backendUrl, origin);
+  assert.equal(communities[origin].session.unlinkToken, values.linkToken);
+  assert.equal(communities[origin].session.leetcodeUsername, values.leetcodeUsername);
+});
+
+test("keeps the separately selected backend unlinked when migrating a flat browser link", async () => {
+  const config = loadConfig({
+    backendUrl: "https://selected.example/",
+    linkedBackendUrl: "https://linked.example/",
+    linkToken: "b".repeat(64),
+    leetcodeUsername: "linked-user",
+  });
+  const communities = await config.getCommunities();
+  assert.equal(communities["https://selected.example"].session, null);
+  assert.equal(communities["https://linked.example"].session.backendUrl, "https://linked.example");
+});
+
+test("prefers the persisted community map to obsolete single-server settings", async () => {
+  const origin = "https://mesh.example";
+  const config = loadConfig({
+    communityLinks: { version: 1, entries: {
+      [origin]: { backendUrl: origin, name: "Mesh", session: null, sharingSince: null },
+    } },
+    backendUrl: "https://old.example/",
+    linkToken: "c".repeat(64),
+    leetcodeUsername: "old-user",
+  });
+  const communities = await config.getCommunities();
+  assert.deepEqual(Object.keys(communities), [origin]);
+  assert.equal(communities[origin].name, "Mesh");
+  assert.equal(communities[origin].sharingSince, null);
 });
 
 test("builds an exact optional host permission for the selected origin", () => {

@@ -143,7 +143,7 @@
       }
       const leetcodeUsername = await signedInUsername(message.tabId);
       if (!leetcodeUsername || leetcodeUsername !== message.leetcodeUsername) {
-        throw new Error("Your signed-in LeetCode account changed or could not be detected. Check the problem page and try again.");
+        throw new Error("Your signed-in LeetCode account changed or could not be detected. Check your sign-in on LeetCode and try again.");
       }
 
       const result = await requestBackend(backendUrl, "/api/link/claim", {

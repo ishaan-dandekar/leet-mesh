@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-const scriptNames = ["backend-config.js", "link-session.js", "background.js", "popup.js"];
+const scriptNames = ["backend-config.js", "link-session.js", "background.js", "popup.js", "content.js"];
 const scripts = Object.fromEntries(await Promise.all(scriptNames.map(async (name) => [
   name,
   await readFile(new URL("../extension/" + name, import.meta.url), "utf8"),
@@ -66,13 +66,14 @@ function fixtureEvent() {
 }
 
 function loadExtension({
+  tabUrl = "https://leetcode.com/problems/two-sum/",
   entries = { [alpha]: entry(alpha), [beta]: entry(beta) },
   legacy = null,
   permitted = [alpha, beta],
   route = () => json(),
 } = {}) {
   const tab = {
-    id: 5, windowId: 10, url: "https://leetcode.com/problems/two-sum/", title: "Two Sum", active: true,
+    id: 5, windowId: 10, url: tabUrl, title: "Two Sum", active: true,
   };
   const store = structuredClone(legacy ?? { communityLinks: { version: 1, entries } });
   const activePermissions = new Set(permitted);
@@ -229,6 +230,107 @@ function sharing(extension, backendUrl, linkId, enabled) {
 function heartbeatOrigins(extension) {
   return extension.calls.filter(({ path }) => path === "/api/activity/heartbeat").map(({ origin }) => origin);
 }
+
+test("the content script on another user's profile reads only the signed-in account", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../extension/manifest.json", import.meta.url), "utf8"));
+  const script = manifest.content_scripts.find(({ js }) => js.includes("content.js"));
+  assert.deepEqual(script.matches, ["https://leetcode.com/*"]);
+  let listener;
+  const requests = [];
+  vm.runInNewContext(scripts["content.js"], {
+    AbortSignal,
+    window: { location: new URL("https://leetcode.com/u/someone-else/") },
+    chrome: { runtime: { onMessage: { addListener(handler) { listener = handler; } } } },
+    fetch: async (url, options) => {
+      requests.push({ url, query: JSON.parse(options.body).query });
+      return json({ data: { userStatus: { isSignedIn: true, username: sharedUsername } } });
+    },
+  });
+  const send = (type) => new Promise((resolve) => listener({ type }, {}, resolve));
+  assert.equal(requests.length, 0);
+  assert.equal((await send("getLeetCodeUser")).username, sharedUsername);
+  assert.equal((await send("getCurrentProblemDetails")).problem, null);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "https://leetcode.com/graphql");
+  assert.match(requests[0].query, /userStatus/);
+});
+
+for (const path of ["/", "/u/someone-else/", "/problemset/?page=2", "/problems/two-sum/"]) {
+  test(`popup can link from ${path} and rechecks the account before claiming`, async () => {
+    const extension = loadExtension({
+      tabUrl: "https://leetcode.com" + path,
+      entries: { [alpha]: entry(alpha, { state: null, sharingSince: null }) },
+      route: () => json(credentials(alpha)),
+    });
+    const popup = await extension.openPopup();
+    popup.community.value = alpha;
+    popup.community.change();
+    assert.equal(popup.username.textContent, sharedUsername);
+    assert.equal(popup.link.disabled, false);
+    popup.code.value = "ABCDEFGH";
+    popup.linkView.submit({ preventDefault() {} });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(extension.usernameLookups(), 2);
+    assert.equal(extension.calls[0].path, "/api/link/claim");
+    assert.deepEqual(extension.calls[0].request, { code: "ABCDEFGH", leetcodeUsername: sharedUsername });
+    assert.equal(extension.entry(alpha).session.leetcodeUsername, sharedUsername);
+    assert.equal(extension.entry(alpha).sharingSince, null);
+  });
+}
+
+test("non-problem pages never record visits or publish activity with sharing enabled", async () => {
+  for (const path of ["/", "/u/someone-else/", "/problemset/", "/discuss/"]) {
+    const extension = loadExtension({ tabUrl: "https://leetcode.com" + path });
+    const previous = structuredClone(extension.store.recentProblemPages);
+    await extension.visit();
+    await extension.heartbeat();
+    assert.deepEqual(extension.store.recentProblemPages, previous);
+    assert.equal(extension.usernameLookups(), 0);
+    assert.equal(extension.calls.length, 0);
+  }
+});
+
+test("relinking from the homepage stops if the signed-in account changes before submission", async () => {
+  const extension = loadExtension({
+    tabUrl: "https://leetcode.com/",
+    entries: { [alpha]: entry(alpha) },
+    route: ({ path }) => path === "/api/link/claim"
+      ? json(credentials(alpha, { leetcodeUsername: renamedUsername, unlinkToken: rotatedUnlink }))
+      : json(),
+  });
+  const popup = await extension.openPopup();
+  popup.community.value = alpha;
+  popup.community.change();
+  popup.code.focus = () => {};
+  popup.relink.click();
+  popup.code.value = "ABCDEFGH";
+  extension.setUserStatus({ ok: true, username: renamedUsername });
+  popup.linkView.submit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(extension.calls.map(({ path }) => path), ["/api/link/status"]);
+  assert.equal(extension.entry(alpha).session.id, alphaLink);
+  assert.equal(popup.username.textContent, renamedUsername);
+  assert.match(popup.status.textContent, /account changed/);
+
+  popup.linkView.submit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(extension.calls.at(-1).request.unlinkToken, alphaUnlink);
+  assert.equal(extension.entry(alpha).session.leetcodeUsername, renamedUsername);
+});
+
+test("popup requires a signed-in account on the exact HTTPS LeetCode site", async () => {
+  for (const tabUrl of ["https://leetcode.com.example/", "http://leetcode.com/", "https://leetcode.com/"]) {
+    const extension = loadExtension({ tabUrl, entries: { [alpha]: entry(alpha, { state: null }) } });
+    const onLeetCode = tabUrl === "https://leetcode.com/";
+    if (onLeetCode) extension.setUserStatus({ ok: false, signedOut: true });
+    const popup = await extension.openPopup();
+    popup.community.value = alpha;
+    popup.community.change();
+    assert.equal(popup.link.disabled, true);
+    assert.equal(extension.usernameLookups(), onLeetCode ? 1 : 0);
+    assert.match(popup.username.textContent, onLeetCode ? /Sign in/ : /Open .*LeetCode page/);
+  }
+});
 
 test("fans one freshly detected matching visit out to both enabled origins with separate credentials", async () => {
   const extension = loadExtension();

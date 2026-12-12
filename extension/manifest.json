@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LeetMesh",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Share your recent LeetCode problem activity with the Discord communities you choose.",
   "permissions": [
     "storage",
@@ -27,7 +27,7 @@
   "content_scripts": [
     {
       "matches": [
-        "https://leetcode.com/problems/*"
+        "https://leetcode.com/*"
       ],
       "js": [
         "content.js"

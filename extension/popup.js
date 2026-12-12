@@ -20,7 +20,7 @@ const linkView = document.getElementById("linkView");
 const linkedView = document.getElementById("linkedView");
 const statusEl = document.getElementById("status");
 const manageCommunities = document.getElementById("manageCommunities");
-const PROBLEM_PATH = "https://leetcode.com/problems/";
+const LEETCODE_URL = "https://leetcode.com/";
 
 let communities = [];
 let selectedOrigin = "";
@@ -80,7 +80,7 @@ function linkedStatus(community) {
   if (detectedUsername && detectedUsername !== community.leetcodeUsername) {
     return `Sharing is paused while you’re signed in as ${detectedUsername}. Switch back or relink this community.`;
   }
-  if (!detectedUsername) return "Sharing is enabled. Open a LeetCode problem to check your sign-in.";
+  if (!detectedUsername) return "Sharing is enabled. Open any LeetCode page to check your sign-in.";
   return "Sharing is enabled for this community.";
 }
 
@@ -119,8 +119,8 @@ function render() {
   usernameEl.textContent = detectedUsername || ({
     checking: "Checking…",
     "signed-out": "Sign in to LeetCode.",
-    unavailable: "Could not detect your account. Reload the problem page and reopen this popup.",
-    "no-problem": "Open a LeetCode problem page.",
+    unavailable: "Could not detect your account. Reload the LeetCode page and reopen this popup.",
+    "off-site": "Open any LeetCode page while signed in.",
   })[accountStatus];
   linkHelp.textContent = relinking
     ? "Generate a fresh code using the same Discord account."
@@ -155,7 +155,7 @@ async function refreshAccount() {
   let tabId = null;
   try {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab?.id && tab.url?.startsWith(PROBLEM_PATH)) {
+    if (tab?.id && tab.url?.startsWith(LEETCODE_URL)) {
       tabId = tab.id;
       const user = await chrome.tabs.sendMessage(tabId, { type: "getLeetCodeUser" });
       if (user?.ok && typeof user.username === "string") {
@@ -165,7 +165,7 @@ async function refreshAccount() {
         status = "signed-out";
       }
     } else {
-      status = "no-problem";
+      status = "off-site";
     }
   } catch {
     // A page can navigate or unload while the popup is checking.

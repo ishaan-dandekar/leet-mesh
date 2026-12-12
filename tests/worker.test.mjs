@@ -12,7 +12,8 @@ const MEMBER = "123456789012345681";
 const OTHER_MEMBER = "123456789012345682";
 const CHANNEL = "123456789012345683";
 const OTHER_CHANNEL = "123456789012345684";
-const APPROVED_OTHER_GUILD_CHANNEL = "123456789012345685";
+const OTHER_GUILD_CHANNEL = "123456789012345685";
+const ADMIN = { user: { id: OTHER_MEMBER }, permissions: "8" };
 const ORIGIN = "https://worker.example";
 const migrations = new URL("../worker/migrations/", import.meta.url);
 const keys = generateKeyPairSync("ed25519");
@@ -74,7 +75,6 @@ function fixture(t) {
     DISCORD_PUBLIC_KEY: publicKey,
     DISCORD_GUILD_ID: GUILD,
     DISCORD_BOT_TOKEN: "synthetic-bot-secret",
-    ACTIVITY_CHANNEL_IDS: `${CHANNEL}, ${APPROVED_OTHER_GUILD_CHANNEL}`,
     LINK_CODE_SECRET: randomBytes(32).toString("hex"),
   };
   const pending = [];
@@ -181,7 +181,7 @@ test("foreign guilds, direct messages, and invalid guild config cannot enroll or
     const body = await reply.json();
     assert.ok(reply.status >= 400 || body.data?.flags === 64);
     assert.equal(f.sql.prepare("SELECT COUNT(*) AS count FROM link_codes").get().count, 0);
-    await f.interaction(f.event({ type: 2, guild_id, data: { name: "activity" } }));
+    await f.interaction(f.event({ type: 2, guild_id, member: ADMIN, data: { name: "activity" } }));
     assert.equal(f.pending.length, 0);
   }
 
@@ -195,38 +195,88 @@ test("foreign guilds, direct messages, and invalid guild config cannot enroll or
   }
 });
 
-test("activity panel publication requires an approved channel and cron filters both guild and channel", async (t) => {
+test("only administrators can start a panel, including when a creation claim has expired", async (t) => {
+  const f = fixture(t);
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ id: "123456789012345686" }));
+  const insert = f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)");
+  insert.run(OTHER_CHANNEL, GUILD, "");
+  insert.run(OTHER_GUILD_CHANNEL, OTHER_GUILD, "123456789012345688");
+  for (const channel_id of [CHANNEL, OTHER_CHANNEL, OTHER_GUILD_CHANNEL]) {
+    for (const permissions of ["0", "32", undefined, "8abc", 8]) {
+      const member = { user: { id: MEMBER }, permissions };
+      const reply = await f.interaction(f.event({ type: 2, channel_id, member, data: { name: "activity" } }));
+      const { data } = await reply.json();
+      assert.equal(data.flags, 64);
+      assert.match(data.content, /administrator/i);
+    }
+  }
+  assert.equal(f.pending.length, 0);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(f.sql.prepare("SELECT COUNT(*) AS n FROM activity_panels").get().n, 2);
+
+  const admin = f.event({ type: 2, channel_id: OTHER_CHANNEL, member: ADMIN, data: { name: "activity" } });
+  assert.deepEqual(await (await f.interaction(admin)).json(), { type: 5 });
+  await Promise.all(f.pending);
+  assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels WHERE channel_id = ?").get(OTHER_CHANNEL).message_id, "123456789012345686");
+  assert.match((await (await f.interaction(admin)).json()).data.content, /already handled/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("administrator commands cannot create duplicate panels or target invalid channels", async (t) => {
+  const f = fixture(t);
+  const activity = (channel_id) => f.event({ type: 2, channel_id, member: ADMIN, data: { name: "activity" } });
+  for (const badChannel of [undefined, "", "not-a-channel", 123]) {
+    assert.equal((await (await f.interaction(activity(badChannel))).json()).data.flags, 64);
+  }
+  assert.equal(f.pending.length, 0);
+
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const published = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (options.body && JSON.parse(options.body).content.includes("**LeetMesh Activity**")) {
+      published.push(url);
+      started.resolve();
+      return response.promise;
+    }
+    return Response.json({});
+  });
+  await f.interaction(activity(CHANNEL));
+  await started.promise;
+  await f.interaction(activity(CHANNEL));
+  await f.pending[1];
+  response.resolve(Response.json({ id: "123456789012345686" }));
+  await Promise.all(f.pending);
+  assert.equal(published.length, 1);
+  assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels").get().message_id, "123456789012345686");
+});
+
+test("cron refreshes all valid saved panels in the configured guild only", async (t) => {
   const f = fixture(t);
   const edited = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     edited.push([String(url), options]);
-    return Response.json({ id: "123456789012345686" });
+    return Response.json({});
   });
-  const activity = f.event({ type: 2, channel_id: OTHER_CHANNEL, data: { name: "activity" } });
-  const blocked = await f.interaction(activity);
-  assert.equal((await blocked.json()).data.flags, 64);
-  assert.equal(f.pending.length, 0);
-
-  const allowed = f.event({ type: 2, data: { name: "activity" } });
-  assert.equal((await (await f.interaction(allowed)).json()).type, 5);
-  await Promise.all(f.pending);
-  assert.equal(edited.length, 1);
-  assert.equal(f.sql.prepare("SELECT guild_id FROM activity_panels WHERE channel_id = ?").get(CHANNEL).guild_id, GUILD);
-
-  await f.interaction(allowed);
-  await Promise.all(f.pending);
-  assert.equal(edited.length, 1);
-
   const insert = f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)");
+  insert.run(CHANNEL, GUILD, "123456789012345686");
   insert.run(OTHER_CHANNEL, GUILD, "123456789012345687");
-  insert.run(APPROVED_OTHER_GUILD_CHANNEL, OTHER_GUILD, "123456789012345688");
+  insert.run(OTHER_GUILD_CHANNEL, OTHER_GUILD, "123456789012345688");
+  insert.run("invalid", GUILD, "123456789012345689");
+  insert.run("123456789012345690", GUILD, "");
+  insert.run("123456789012345691", GUILD, "broken");
   await worker.scheduled({}, f.env, f.ctx);
-  assert.equal(edited.length, 2);
-  assert.match(edited[1][0], new RegExp(`/channels/${CHANNEL}/messages/`));
-  assert.deepEqual(JSON.parse(edited[1][1].body).allowed_mentions.parse, []);
+  assert.deepEqual(edited.map(([url]) => url).sort(), [
+    `https://discord.com/api/v10/channels/${CHANNEL}/messages/123456789012345686`,
+    `https://discord.com/api/v10/channels/${OTHER_CHANNEL}/messages/123456789012345687`,
+  ]);
+  for (const [, options] of edited) {
+    assert.equal(options.method, "PATCH");
+    assert.deepEqual(JSON.parse(options.body).allowed_mentions.parse, []);
+  }
 });
 
-test("two fresh activity commands create via webhook then refresh the saved message as the bot", async (t) => {
+test("an administrator creates a public panel and a member refreshes it with a fresh interaction", async (t) => {
   const f = fixture(t);
   const calls = [];
   const messageId = "123456789012345686";
@@ -235,11 +285,12 @@ test("two fresh activity commands create via webhook then refresh the saved mess
     return Response.json({ id: messageId });
   });
 
-  for (const token of ["first", "second"]) {
-    const event = f.event({ type: 2, token, data: { name: "activity" } });
-    assert.equal((await (await f.interaction(event)).json()).type, 5);
-    await Promise.all(f.pending);
-  }
+  const create = f.event({ type: 2, member: ADMIN, token: "first", data: { name: "activity" } });
+  assert.deepEqual(await (await f.interaction(create)).json(), { type: 5 });
+  await Promise.all(f.pending);
+  const refresh = f.event({ type: 2, token: "second", data: { name: "activity" } });
+  assert.deepEqual(await (await f.interaction(refresh)).json(), { type: 5, data: { flags: 64 } });
+  await Promise.all(f.pending);
   const api = "https://discord.com/api/v10";
   assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
     ["PATCH", `${api}/webhooks/${APPLICATION}/first/messages/@original`],
@@ -262,7 +313,7 @@ test("failed webhook creation releases the channel for a fresh activity command"
     return Response.json({ id: "123456789012345686" });
   });
   async function activity() {
-    await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+    await f.interaction(f.event({ type: 2, member: ADMIN, data: { name: "activity" } }));
     await Promise.all(f.pending);
   }
   await activity();
@@ -281,7 +332,7 @@ test("activity reports a missing bot secret before creating or refreshing a pane
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
   for (const existing of [false, true]) {
     if (existing) f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
-    const reply = await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+    const reply = await f.interaction(f.event({ type: 2, member: ADMIN, data: { name: "activity" } }));
     const { data } = await reply.json();
     assert.equal(data.flags, 64);
     assert.match(data.content, /DISCORD_BOT_TOKEN/);
@@ -293,7 +344,7 @@ test("activity reports a missing bot secret before creating or refreshing a pane
 test("activity catches a mismatched webhook application before deferring", async (t) => {
   const f = fixture(t);
   f.env.DISCORD_APPLICATION_ID = OTHER_GUILD;
-  const reply = await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+  const reply = await f.interaction(f.event({ type: 2, member: ADMIN, data: { name: "activity" } }));
   const { data } = await reply.json();
   assert.equal(data.flags, 64);
   assert.match(data.content, /DISCORD_APPLICATION_ID/);
@@ -373,18 +424,49 @@ test("a failed timestamp write after PATCH does not report a refresh failure", a
   assert.match(log.mock.calls[0].arguments[0], /timestamp/);
 });
 
-test("Discord Unknown Message replaces a deleted panel and saves its new ID", async (t) => {
+for (const source of ["member", "administrator", "cron"]) {
+  test(`deleted panel is forgotten on ${source} refresh and never auto-recreated`, async (t) => {
+    const f = fixture(t);
+    f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      calls.push([url, options.method]);
+      if (url.includes("/channels/")) return Response.json({ code: 10008 }, { status: 404 });
+      return Response.json({ id: "123456789012345687" });
+    });
+    const activity = { type: 2, data: { name: "activity" } };
+    if (source === "cron") {
+      await worker.scheduled({}, f.env, f.ctx);
+    } else {
+      await f.interaction(f.event(source === "member" ? activity : { ...activity, member: ADMIN }));
+      await Promise.all(f.pending);
+    }
+    assert.equal(f.sql.prepare("SELECT COUNT(*) AS n FROM activity_panels").get().n, 0);
+    const denied = await f.interaction(f.event(activity));
+    assert.match((await denied.json()).data.content, /administrator/i);
+    await worker.scheduled({}, f.env, f.ctx);
+    assert.deepEqual(calls.filter(([url]) => url.includes("/channels/")), [
+      [`https://discord.com/api/v10/channels/${CHANNEL}/messages/123456789012345686`, "PATCH"],
+    ]);
+    assert.ok(calls.every(([, method]) => method !== "POST"));
+    await f.interaction(f.event({ ...activity, member: ADMIN }));
+    await Promise.all(f.pending);
+    assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels").get().message_id, "123456789012345687");
+  });
+}
+
+test("a late deletion response cannot remove a newer panel", async (t) => {
   const f = fixture(t);
   f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
-  const calls = [];
-  t.mock.method(globalThis, "fetch", async (url, options) => {
-    calls.push(options.method);
-    if (options.method === "PATCH") return Response.json({ code: 10008 }, { status: 404 });
-    return Response.json({ id: "123456789012345687" });
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.includes("/channels/")) {
+      f.sql.prepare("UPDATE activity_panels SET message_id = ?").run("123456789012345687");
+      return Response.json({ code: 10008 }, { status: 404 });
+    }
+    return Response.json({});
   });
   await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
   await Promise.all(f.pending);
-  assert.deepEqual(calls, ["PATCH", "POST", "DELETE"]);
   assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels").get().message_id, "123456789012345687");
 });
 

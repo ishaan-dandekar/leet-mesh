@@ -73,7 +73,7 @@ function privacyPolicyResponse() {
 <body>
   <main>
     <h1>LeetMesh Privacy Policy</h1>
-    <p class="muted">Last updated: November 30, 2026</p>
+    <p class="muted">LeetMesh v1.0.1 · Updated December 12, 2026</p>
 
     <p>
       This policy covers the LeetMesh Chrome extension and its community backend
@@ -92,8 +92,10 @@ function privacyPolicyResponse() {
       problem tags. Tab and window IDs and the recorded visit time stay in your browser.
     </p>
     <p>
-      The browser uses its existing LeetCode session for requests to LeetCode that
-      check your signed-in username and read problem metadata. LeetMesh does not
+      When you open the popup on any page at leetcode.com or submit a link code,
+      the extension checks your signed-in username using your existing LeetCode
+      session. Only problem pages are eligible for activity sharing. The extension
+      checks the account again before sharing problem details. LeetMesh does not
       read those cookie values or pass them to community backends. It does not
       collect your passwords, solutions, keystrokes, or general browsing history.
     </p>
@@ -121,8 +123,9 @@ function privacyPolicyResponse() {
 
     <h2>Who can see shared activity</h2>
     <p>
-      People who can view a community's Discord activity channel can see the shared
-      problem link, title, and topics alongside your Discord mention. Each server
+      Server administrators choose where to post activity panels. Anyone who can
+      view a panel can see shared problem links, titles, and topics alongside your
+      Discord mention. Members can refresh an existing panel. Each server
       operator sets its Discord channel permissions and controls its own backend data,
       which the supplied backend stores in Cloudflare D1. The LeetMesh maintainer has
       no access to independently operated deployments through the extension.
@@ -142,9 +145,10 @@ function privacyPolicyResponse() {
       Recent browser visits are eligible for up to 15 minutes. The extension prunes
       older records during its periodic checks. The local topic cache is limited by
       size. Pausing a community stops new activity updates for that community.
-      The Discord panel shows recent activity and updates on its next successful
-      refresh. The backend retains your latest activity until it is replaced or
-      removed.
+      Each panel shows the last five minutes of activity as of its last successful
+      refresh. When Discord confirms a panel message was deleted, the backend
+      removes that panel's record. Other panels and member links are unaffected.
+      The backend retains your latest activity until it is replaced or removed.
     </p>
     <p>
       Use <strong>Unlink account</strong> in the extension or <code>/unlink</code> in
@@ -463,49 +467,21 @@ async function checkDiscordMembership(env, guildId, discordUserId) {
 }
 
 async function getActivityPanel(channelId, env) {
-  if (!env.DB || !channelId) {
-    return null;
-  }
-
   return env.DB.prepare(
-    "SELECT channel_id, guild_id, message_id, updated_at FROM activity_panels WHERE channel_id = ?1",
-  ).bind(channelId).first();
+    `SELECT channel_id, message_id FROM activity_panels
+     WHERE channel_id = ?1 AND guild_id = ?2 AND message_id != ''`,
+  ).bind(channelId, env.DISCORD_GUILD_ID).first();
 }
 
 async function claimActivityPanelCreation(channelId, guildId, env) {
-  const now = Math.floor(Date.now() / 1000);
-
-  const inserted = await env.DB.prepare(
-    `INSERT OR IGNORE INTO activity_panels (channel_id, guild_id, message_id, updated_at)
-     VALUES (?1, ?2, '', ?3)`,
-  ).bind(channelId, guildId || "", now).run();
-
-  if (Number(inserted.meta?.changes || 0) === 1) {
-    return true;
-  }
-
-  const panel = await getActivityPanel(channelId, env);
-
-  if (!panel || panel.message_id) {
-    return false;
-  }
-
-  if (now - Number(panel.updated_at || 0) < 60) {
-    return false;
-  }
-
-  const recovered = await env.DB.prepare(
-    `UPDATE activity_panels
-     SET guild_id = ?1, updated_at = ?2
-     WHERE channel_id = ?3 AND message_id = '' AND updated_at = ?4`,
-  ).bind(
-    guildId || panel.guild_id || "",
-    now,
-    channelId,
-    panel.updated_at,
-  ).run();
-
-  return Number(recovered.meta?.changes || 0) === 1;
+  // Reserve the channel once. Only retry an unfinished creation after one minute.
+  return env.DB.prepare(
+    `INSERT INTO activity_panels (channel_id, guild_id, message_id, updated_at)
+     VALUES (?1, ?2, '', ?3)
+     ON CONFLICT(channel_id) DO UPDATE SET updated_at = excluded.updated_at
+     WHERE guild_id = excluded.guild_id AND message_id = '' AND updated_at <= excluded.updated_at - 60
+     RETURNING updated_at`,
+  ).bind(channelId, guildId, unixNow()).first();
 }
 
 async function activityPanelPayload(env, guildId) {
@@ -521,11 +497,21 @@ async function activityPanelPayload(env, guildId) {
   };
 }
 
-async function patchActivityPanel(panel, guildId, env, payload) {
-  await discordBotRequest(env, `/channels/${panel.channel_id}/messages/${panel.message_id}`, {
-    method: "PATCH",
-    body: payload,
-  });
+async function refreshActivityPanel(panel, guildId, env, payload) {
+  try {
+    await discordBotRequest(env, `/channels/${panel.channel_id}/messages/${panel.message_id}`, {
+      method: "PATCH",
+      body: payload,
+    });
+  } catch (error) {
+    // Deleting the Discord message stops the panel. Only retire that exact
+    // message on Unknown Message, never on a permissions or transport failure.
+    if (error.status !== 404 || error.discordCode !== 10008) throw error;
+    await env.DB.prepare(
+      "DELETE FROM activity_panels WHERE channel_id = ?1 AND guild_id = ?2 AND message_id = ?3",
+    ).bind(panel.channel_id, guildId, panel.message_id).run();
+    return false;
+  }
 
   try {
     await env.DB.prepare(
@@ -534,52 +520,10 @@ async function patchActivityPanel(panel, guildId, env, payload) {
   } catch (error) {
     logPanelError("timestamp update", error);
   }
-}
-
-async function refreshActivityPanel(panel, guildId, env) {
-  const payload = JSON.stringify(await activityPanelPayload(env, guildId));
-  try {
-    await patchActivityPanel(panel, guildId, env, payload);
-    return;
-  } catch (error) {
-    // Only Unknown Message warrants replacing the panel. The channel itself may be inaccessible.
-    if (error.status !== 404 || error.discordCode !== 10008) throw error;
-  }
-
-  const channelId = panel.channel_id;
-  const message = await discordBotRequest(
-    env,
-    `/channels/${channelId}/messages`,
-    {
-      method: "POST",
-      body: payload,
-    },
-  );
-
-  const messageId = message?.id;
-  if (!messageId) {
-    throw new Error("Discord did not return the activity panel message ID");
-  }
-
-  const now = Math.floor(Date.now() / 1000);
-  await env.DB.prepare(
-    `INSERT INTO activity_panels (channel_id, guild_id, message_id, updated_at)
-     VALUES (?1, ?2, ?3, ?4)
-     ON CONFLICT(channel_id) DO UPDATE SET
-       guild_id = excluded.guild_id,
-       message_id = excluded.message_id,
-       updated_at = excluded.updated_at`,
-  ).bind(channelId, guildId || "", messageId, now).run();
+  return true;
 }
 
 async function createActivityPanelFromInteraction(interaction, env) {
-  if (!env.DB) {
-    await editOriginalInteractionResponse(interaction, env, {
-      content: "LeetMesh database is not configured yet.",
-    });
-    return;
-  }
-
   const claimed = await claimActivityPanelCreation(
     interaction.channel_id,
     interaction.guild_id,
@@ -601,29 +545,22 @@ async function createActivityPanelFromInteraction(interaction, env) {
     const message = await editOriginalInteractionResponse(interaction, env, payload);
 
     const messageId = message?.id;
-    if (!messageId) {
+    if (!isDiscordId(messageId)) {
       throw new Error("Discord did not return the activity panel message ID");
     }
 
-    const now = Math.floor(Date.now() / 1000);
     const updated = await env.DB.prepare(
-      `UPDATE activity_panels
-       SET guild_id = ?1, message_id = ?2, updated_at = ?3
-       WHERE channel_id = ?4 AND message_id = ''`,
-    ).bind(
-      interaction.guild_id || "",
-      messageId,
-      now,
-      interaction.channel_id,
-    ).run();
+      `UPDATE activity_panels SET message_id = ?1, updated_at = ?2
+       WHERE channel_id = ?3 AND guild_id = ?4 AND message_id = '' AND updated_at = ?5`,
+    ).bind(messageId, unixNow(), interaction.channel_id, interaction.guild_id, claimed.updated_at).run();
 
     if (Number(updated.meta?.changes || 0) !== 1) {
       throw new Error("Activity panel creation claim was lost");
     }
   } catch (error) {
     await env.DB.prepare(
-      "DELETE FROM activity_panels WHERE channel_id = ?1 AND message_id = ''",
-    ).bind(interaction.channel_id).run();
+      "DELETE FROM activity_panels WHERE channel_id = ?1 AND guild_id = ?2 AND message_id = '' AND updated_at = ?3",
+    ).bind(interaction.channel_id, interaction.guild_id, claimed.updated_at).run();
     throw error;
   }
 }
@@ -643,21 +580,28 @@ function refreshFailureMessage(error) {
   return prefix + "Please try again shortly.";
 }
 
-async function buildActivityResponse(interaction, env) {
-  let panel;
+async function buildActivityResponse(interaction, env, panel) {
+  let refreshed;
   try {
-    panel = await getActivityPanel(interaction.channel_id, env);
-    if (!panel?.message_id) {
+    if (!panel) {
       await createActivityPanelFromInteraction(interaction, env);
       return;
     }
-    await refreshActivityPanel(panel, interaction.guild_id, env);
+    const payload = JSON.stringify(await activityPanelPayload(env, interaction.guild_id));
+    refreshed = await refreshActivityPanel(panel, interaction.guild_id, env, payload);
   } catch (error) {
-    logPanelError(panel?.message_id ? "refresh" : "creation", error);
+    logPanelError(panel ? "refresh" : "creation", error);
     await editOriginalInteractionResponse(interaction, env, {
-      content: panel?.message_id
+      content: panel
         ? refreshFailureMessage(error)
         : "I could not create the activity panel. Try again shortly. If this persists, check the bot’s channel permissions.",
+    });
+    return;
+  }
+
+  if (!refreshed) {
+    await editOriginalInteractionResponse(interaction, env, {
+      content: "The panel was deleted. A server administrator can run /activity again to create a new one.",
     });
     return;
   }
@@ -671,35 +615,21 @@ async function buildActivityResponse(interaction, env) {
   }
 }
 
-function activityChannels(env) {
-  const channels = typeof env.ACTIVITY_CHANNEL_IDS === "string"
-    ? env.ACTIVITY_CHANNEL_IDS.split(",").map((channel) => channel.trim())
-    : [];
-  return new Set(channels.every(isDiscordId) ? channels : []);
-}
-
-async function refreshActivityPanels(env, guildId, approvedChannels) {
+async function refreshActivityPanels(env, guildId) {
   const panels = await env.DB.prepare(
     "SELECT channel_id, message_id FROM activity_panels WHERE guild_id = ?1 AND message_id != ''",
   ).bind(guildId).all();
-  const approvedPanels = (panels.results || []).filter(
-    (panel) => approvedChannels.has(panel.channel_id) && isDiscordId(panel.message_id),
+  const savedPanels = (panels.results || []).filter(
+    (panel) => isDiscordId(panel.channel_id) && isDiscordId(panel.message_id),
   );
-  if (approvedPanels.length === 0) return;
+  if (!savedPanels.length) return;
 
   const payload = JSON.stringify(await activityPanelPayload(env, guildId));
-
-  for (const panel of approvedPanels) {
+  for (const panel of savedPanels) {
     try {
-      await patchActivityPanel(panel, guildId, env, payload);
+      await refreshActivityPanel(panel, guildId, env, payload);
     } catch (error) {
-      if (error.status === 404 && error.discordCode === 10008) {
-        await env.DB.prepare(
-          "DELETE FROM activity_panels WHERE channel_id = ?1 AND guild_id = ?2 AND message_id = ?3",
-        ).bind(panel.channel_id, guildId, panel.message_id).run();
-      } else {
-        logPanelError("scheduled refresh", error);
-      }
+      logPanelError("scheduled refresh", error);
     }
   }
 }
@@ -768,16 +698,17 @@ async function handleDiscordInteraction(request, env, ctx) {
   }
 }
 
+function isAdministrator(interaction) {
+  const permissions = interaction.member?.permissions;
+  return typeof permissions === "string" && /^[0-9]{1,20}$/.test(permissions) &&
+    (BigInt(permissions) & (1n << 3n)) !== 0n;
+}
+
 async function handleDiscordCommand(interaction, env, ctx) {
   const commandName = interaction.data?.name;
 
   if (commandName === "link") {
-    const permissions = interaction.member?.permissions;
-    const isAdministrator =
-      typeof permissions === "string" && /^[0-9]{1,20}$/.test(permissions) &&
-      (BigInt(permissions) & (1n << 3n)) !== 0n;
-
-    if (!isAdministrator) {
+    if (!isAdministrator(interaction)) {
       return ephemeralMessage("Only Discord administrators can post the LeetMesh linking panel.");
     }
     if (!hasLinkCodeSecret(env)) {
@@ -797,8 +728,8 @@ async function handleDiscordCommand(interaction, env, ctx) {
   }
 
   if (commandName === "activity") {
-    if (!activityChannels(env).has(interaction.channel_id)) {
-      return ephemeralMessage("An administrator must approve this channel for the LeetMesh activity panel.");
+    if (!isDiscordId(interaction.channel_id)) {
+      return ephemeralMessage("Use /activity in a Discord server channel.");
     }
     if (!await acceptInteraction(env, interaction.id)) return duplicateInteraction();
 
@@ -812,13 +743,23 @@ async function handleDiscordCommand(interaction, env, ctx) {
       return ephemeralMessage("Ask an administrator to configure the DISCORD_BOT_TOKEN Worker secret for this Discord application.");
     }
 
+    // Bind this command to the panel we authorized. A member refresh must
+    // never become a creation if another request retires the message.
+    const panel = await getActivityPanel(interaction.channel_id, env);
+    if (!panel && !isAdministrator(interaction)) {
+      return ephemeralMessage("Ask a server administrator to run /activity here to create the first panel.");
+    }
+    if (panel && !isDiscordId(panel.message_id)) {
+      return ephemeralMessage("This panel has an invalid message ID. Please contact the server administrator.");
+    }
+
     ctx.waitUntil(
-      buildActivityResponse(interaction, env).catch((error) => {
+      buildActivityResponse(interaction, env, panel).catch((error) => {
         logPanelError("interaction response", error);
       }),
     );
 
-    return json({ type: 5 });
+    return json(panel ? { type: 5, data: { flags: 64 } } : { type: 5 });
   }
 
   return ephemeralMessage("That LeetMesh command is not implemented yet.");
@@ -861,10 +802,9 @@ export default {
     const guildId = env.DISCORD_GUILD_ID;
     if (!env.DB || !isDiscordId(guildId)) return;
 
-    const channels = activityChannels(env);
     const tasks = [cleanEnrollmentData(env)];
-    if (botToken(env) && channels.size > 0) {
-      tasks.push(refreshActivityPanels(env, guildId, channels));
+    if (botToken(env)) {
+      tasks.push(refreshActivityPanels(env, guildId));
     }
     await Promise.all(tasks);
   },

@@ -267,6 +267,9 @@ for (const path of ["/", "/u/someone-else/", "/problemset/?page=2", "/problems/t
     popup.community.change();
     assert.equal(popup.username.textContent, sharedUsername);
     assert.equal(popup.link.disabled, false);
+    assert.equal(popup.shareActivity.checked, true);
+    assert.equal(popup.link.textContent, "Link and share activity");
+    assert.match(popup.linkHelp.textContent, /Discord panel/);
     popup.code.value = "ABCDEFGH";
     popup.linkView.submit({ preventDefault() {} });
     await new Promise((resolve) => setImmediate(resolve));
@@ -274,7 +277,9 @@ for (const path of ["/", "/u/someone-else/", "/problemset/?page=2", "/problems/t
     assert.equal(extension.calls[0].path, "/api/link/claim");
     assert.deepEqual(extension.calls[0].request, { code: "ABCDEFGH", leetcodeUsername: sharedUsername });
     assert.equal(extension.entry(alpha).session.leetcodeUsername, sharedUsername);
-    assert.equal(extension.entry(alpha).sharingSince, null);
+    assert.equal(extension.entry(alpha).sharingSince, membershipTime);
+    assert.equal(popup.toggleSharing.textContent, "Pause sharing");
+    assert.match(popup.status.textContent, /New problem visits will be shared/);
   });
 }
 
@@ -393,7 +398,7 @@ test("never sends a stale visit under a newly detected account", async () => {
   assert.deepEqual(heartbeatOrigins(extension), [beta, alpha]);
 });
 
-test("newly linked communities stay paused until enabled and visited again", async () => {
+test("new links share by default starting with the next visit and can be paused", async () => {
   const extension = loadExtension({
     entries: { [alpha]: entry(alpha), [beta]: entry(beta, { state: null, sharingSince: null }) },
     route: (call) => call.path === "/api/link/claim" ? json(credentials(beta)) : json(),
@@ -406,14 +411,9 @@ test("newly linked communities stay paused until enabled and visited again", asy
 
   await extension.heartbeat();
   assert.deepEqual(heartbeatOrigins(extension), [alpha]);
-  assert.equal(extension.entry(beta).sharingSince, null);
+  assert.equal(extension.entry(beta).sharingSince, membershipTime);
 
   const betaLinkId = extension.entry(beta).session.id;
-  extension.advance();
-  assert.equal((await sharing(extension, beta, betaLinkId, true)).ok, true);
-  await extension.heartbeat();
-  assert.deepEqual(heartbeatOrigins(extension), [alpha, alpha]);
-
   extension.advance();
   await extension.visit();
   extension.calls.length = 0;
@@ -424,6 +424,50 @@ test("newly linked communities stay paused until enabled and visited again", asy
   extension.calls.length = 0;
   await extension.heartbeat();
   assert.deepEqual(heartbeatOrigins(extension), [alpha]);
+});
+
+test("opting out while linking keeps sharing paused until explicitly enabled", async () => {
+  const extension = loadExtension({
+    entries: { [alpha]: entry(alpha, { state: null, sharingSince: null }) },
+    route: () => json(credentials(alpha)),
+  });
+  const popup = await extension.openPopup();
+  popup.community.value = alpha;
+  popup.community.change();
+  popup.shareActivity.checked = false;
+  popup.shareActivity.change();
+  assert.equal(popup.link.textContent, "Link without sharing");
+  popup.code.value = "ABCDEFGH";
+  popup.linkView.submit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(extension.entry(alpha).sharingSince, null);
+  assert.equal(popup.toggleSharing.textContent, "Enable sharing");
+  assert.match(popup.status.textContent, /Sharing is paused/);
+  extension.advance();
+  await extension.visit();
+  await extension.heartbeat();
+  assert.deepEqual(heartbeatOrigins(extension), []);
+  await sharing(extension, alpha, extension.entry(alpha).session.id, true);
+  extension.advance();
+  await extension.visit();
+  await extension.heartbeat();
+  assert.deepEqual(heartbeatOrigins(extension), [alpha]);
+});
+
+test("relinking a paused community preserves the pause and leaves other communities alone", async () => {
+  const extension = loadExtension({
+    entries: { [alpha]: entry(alpha, { sharingSince: null }), [beta]: entry(beta) },
+    route: () => json(credentials(alpha, { unlinkToken: rotatedUnlink, heartbeatToken: rotatedHeartbeat })),
+  });
+  const originalBeta = structuredClone(extension.entry(beta));
+  assert.equal((await claim(extension, alpha, alphaLink)).ok, true);
+  assert.equal(extension.entry(alpha).session.unlinkToken, rotatedUnlink);
+  assert.equal(extension.entry(alpha).sharingSince, null);
+  assert.deepEqual(extension.entry(beta), originalBeta);
+  extension.advance();
+  await extension.visit();
+  await extension.heartbeat();
+  assert.deepEqual(heartbeatOrigins(extension), [beta]);
 });
 
 test("does not try another backend when a selected backend rejects a link code", async () => {
@@ -525,7 +569,7 @@ for (const paused of [true, false]) {
     assert.equal(community.leetcodeUsername, null);
     assert.equal((await claim(extension, alpha)).ok, true);
     assert.equal("unlinkToken" in extension.calls.at(-1).request, false);
-    assert.equal(extension.entry(alpha).sharingSince, null);
+    assert.equal(extension.entry(alpha).sharingSince, membershipTime);
     assert.equal((await extension.message("get-state")).communities[0].revoked, false);
   });
 }
@@ -817,6 +861,6 @@ test("concurrent claims for different backends preserve both links and never reu
   assert.ok(extension.calls.every(({ request }) => !("unlinkToken" in request)));
   assert.equal(extension.entry(alpha).session.unlinkToken, alphaUnlink);
   assert.equal(extension.entry(beta).session.unlinkToken, betaUnlink);
-  assert.equal(extension.entry(alpha).sharingSince, null);
-  assert.equal(extension.entry(beta).sharingSince, null);
+  assert.equal(extension.entry(alpha).sharingSince, membershipTime);
+  assert.equal(extension.entry(beta).sharingSince, membershipTime);
 });

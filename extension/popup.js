@@ -12,6 +12,8 @@ const linkedUsernameEl = document.getElementById("linkedUsername");
 const linkedStatusEl = document.getElementById("linkedStatus");
 const linkButton = document.getElementById("link");
 const linkHelp = document.getElementById("linkHelp");
+const sharingChoice = document.getElementById("sharingChoice");
+const shareActivity = document.getElementById("shareActivity");
 const relinkButton = document.getElementById("relink");
 const unlinkButton = document.getElementById("unlink");
 const toggleSharingButton = document.getElementById("toggleSharing");
@@ -113,7 +115,8 @@ function render() {
   toggleSharingButton.textContent = community.sharingEnabled ? "Pause sharing" : "Enable sharing";
   codeInput.disabled = busy;
   linkButton.disabled = busy || !detectedUsername;
-  linkButton.textContent = relinking ? "Relink account" : "Link account";
+  sharingChoice.classList.toggle("hidden", relinking);
+  shareActivity.disabled = busy || relinking;
   cancelRelinkButton.classList.toggle("hidden", !relinking);
   cancelRelinkButton.disabled = busy;
   usernameEl.textContent = detectedUsername || ({
@@ -122,11 +125,15 @@ function render() {
     unavailable: "Could not detect your account. Reload the LeetCode page and reopen this popup.",
     "off-site": "Open any LeetCode page while signed in.",
   })[accountStatus];
-  linkHelp.textContent = relinking
-    ? "Generate a fresh code using the same Discord account."
-    : "New links start paused. Enable sharing for this community after linking.";
-  if (community.revoked && !linked) {
-    linkHelp.textContent = "This browser’s link is no longer valid. Sharing is off. Generate a new Discord code to reconnect.";
+  if (relinking) {
+    linkButton.textContent = "Relink account";
+    linkHelp.textContent = "Use a fresh code from the same Discord account. Your sharing setting stays the same.";
+  } else {
+    linkButton.textContent = shareActivity.checked ? "Link and share activity" : "Link without sharing";
+    const notice = community.revoked ? "This browser’s link is no longer valid. Use a fresh code. " : "";
+    linkHelp.textContent = notice + (shareActivity.checked
+      ? "The Discord panel will show your name, problem links and topics. You can pause anytime."
+      : "Sharing will stay paused until you enable it.");
   }
 }
 
@@ -141,6 +148,7 @@ async function refreshCommunities() {
   const current = selectedCommunity();
   if (current?.linkId !== previous?.linkId || current?.hasAccess !== previous?.hasAccess) {
     relinking = false;
+    shareActivity.checked = true;
     codeInput.value = "";
   }
   ready = true;
@@ -216,8 +224,11 @@ manageCommunities.addEventListener("click", (event) => {
 
 select.addEventListener("change", () => {
   selectedOrigin = select.value;
+  shareActivity.checked = true;
   setRelinking(false);
 });
+
+shareActivity.addEventListener("change", render);
 
 codeInput.addEventListener("input", () => {
   codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -237,14 +248,15 @@ linkView.addEventListener("submit", (event) => {
       const result = await request("leetmesh:claim", {
         ...context,
         code,
+        shareActivity: shareActivity.checked,
         leetcodeUsername: detectedUsername,
         tabId: activeTabId,
       });
       codeInput.value = "";
       relinking = false;
-      return context.linkId
-        ? `Relinked as ${result.leetcodeUsername}.`
-        : `Linked as ${result.leetcodeUsername}. Sharing is paused.`;
+      if (context.linkId) return `Relinked as ${result.leetcodeUsername}.`;
+      const sharingStatus = result.sharingEnabled ? "New problem visits will be shared." : "Sharing is paused.";
+      return `Linked as ${result.leetcodeUsername}. ${sharingStatus}`;
     } catch (error) {
       await refreshAccount();
       throw error;

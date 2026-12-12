@@ -29,6 +29,10 @@
       outline: none;
     }
     input:focus, select:focus { border-color: #4D62E8; }
+    #sharingChoice { display: flex; align-items: center; gap: 8px; color: #f4f5f7; }
+    #sharingChoice.hidden { display: none; }
+    #shareActivity { width: auto; margin: 0; accent-color: #4D62E8; }
+    #shareActivity:focus-visible { outline: 2px solid #b6c2ff; outline-offset: 2px; }
     button {
       width: 100%;
       margin-top: 14px;
@@ -114,15 +118,18 @@
     </div>
 
     <form id="linkView" class="hidden">
-      <p>Send the code from this community’s admin-posted Discord linking panel.</p>
+      <p>Click <strong>Generate Link Code</strong> on this community’s Discord linking panel.</p>
       <label for="code">Discord link code</label>
       <input id="code" maxlength="8" autocomplete="off" required placeholder="ABCDEFGH">
       <label>Detected LeetCode account</label>
       <div id="username" class="user">Checking…</div>
+      <label id="sharingChoice">
+        <input id="shareActivity" type="checkbox" checked aria-describedby="linkHelp">
+        Share new problem visits with this community
+      </label>
       <p class="hint" id="linkHelp"></p>
-      <button id="link" type="submit" disabled>Link account</button>
+      <button id="link" type="submit" disabled>Link and share activity</button>
       <button id="cancelRelink" type="button" class="hidden">Cancel relink</button>
-      <p class="hint">In its Discord linking channel, click <strong>Generate Link Code</strong> on the panel.</p>
     </form>
   </div>
 

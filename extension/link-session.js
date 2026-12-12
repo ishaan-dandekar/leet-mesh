@@ -159,16 +159,21 @@
       }
       const session = credentials(backendUrl, result.data, crypto.randomUUID());
 
-      await updateCommunities((entries) => {
+      return updateCommunities((entries) => {
         const current = requireCurrentBrowser(entries, backendUrl, message.linkId);
+        // A relink keeps this community's preference. Start a new visit window
+        // only after the claim succeeds so earlier visits stay private.
+        const sharingEnabled = current.session
+          ? !current.session.revoked && current.sharingSince !== null
+          : message.shareActivity !== false;
         entries[backendUrl] = {
           ...current,
           session,
           invalidated: false,
-          sharingSince: current.sharingSince === null || current.session?.revoked ? null : Date.now(),
+          sharingSince: sharingEnabled ? Date.now() : null,
         };
+        return { leetcodeUsername: session.leetcodeUsername, sharingEnabled };
       });
-      return { leetcodeUsername: session.leetcodeUsername };
     });
   }
 

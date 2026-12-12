@@ -15,14 +15,14 @@ Each community runs its own Discord application, bot, Worker, and database. Memb
 1. Install [LeetMesh from the Chrome Web Store][CWS]. Open **Manage communities**, enter the HTTPS backend URL your server administrator shared, and click **Save community**. Grant Chrome access to that origin.
 2. In Discord, click **Generate Link Code** on the community's linking panel. The private code works once and expires after ten minutes.
 3. Sign in on any page at [leetcode.com](https://leetcode.com/). Open the extension, select the community, and check the displayed backend and username. Even on someone else's profile, LeetMesh uses your signed-in account.
-4. Enter the code and click **Link account**. New links start paused. To share, click **Enable sharing** and visit a problem. Only new problem visits qualify.
+4. Enter the code and click **Link and share activity**. Sharing is on by default for new links. Anyone who can see the community’s Discord panel can see your Discord name, problem links, and topics for new visits. To link privately, uncheck **Share new problem visits with this community** and click **Link without sharing**.
 
 Repeat these steps for each community you want to join. Each link has its own sharing controls.
 
 ### Manage sharing
 
 - **Pause sharing** stops new updates for that community. Its panel shows activity from the last five minutes and updates on the next successful refresh.
-- **Relink account** uses a new code from the same Discord account and server. It updates your username, rotates your credentials, and clears previous activity. If you switch LeetCode accounts, sharing waits until your sign-in matches the link again.
+- **Relink account** uses a new code from the same Discord account and server. It keeps your sharing preference, updates your username, rotates your credentials, and clears previous activity. If you switch LeetCode accounts, sharing waits until your sign-in matches the link again.
 - **Unlink account** in the extension or `/unlink` in Discord removes your mapping, current activity, credentials, and pending codes for that server. A failed browser unlink leaves sharing paused so you can retry.
 
 Opening the popup or settings checks each saved link with its own backend, even while paused. The check sends only the unlink credential. If the link was removed or replaced, the extension clears the invalid credentials and prompts you to reconnect. Temporary outages leave saved links intact.
@@ -37,7 +37,7 @@ Opening the popup or settings checks each saved link with its own backend, even 
 | Delete the panel message in Discord | Anyone with permission to delete that message | Stops updates to that panel. Other panels and account links stay intact. |
 | Run `/unlink` | Any member with command access | Removes the caller's link for this server. |
 
-The extension checks for eligible visits every two minutes. The Worker refreshes saved panels every five minutes. Anyone who can see a panel can see members' Discord mentions, problem titles, links, and topics. Check channel visibility before creating a panel.
+The extension checks for eligible visits every two minutes. The Worker refreshes saved panels every five minutes. Problem titles stay clickable without generating link previews. Anyone who can see a panel can see members' Discord mentions, problem titles, links, and topics. Check channel visibility before creating a panel.
 
 The next manual or scheduled refresh removes the saved panel record when Discord confirms the message is gone. To bring it back, an administrator runs `/activity` after that check. A refresh never recreates a deleted message.
 

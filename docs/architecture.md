@@ -6,7 +6,7 @@ Each Discord guild runs its own Discord application and bot, Cloudflare Worker, 
 
 1. A server administrator runs `/link` to post the linking panel. **Generate Link Code** issues a private, single-use code for the clicking member in that guild. D1 stores a keyed hash of the code for validation. Codes expire after ten minutes.
 2. The member grants Chrome access to the selected Worker and opens the popup on any page at `https://leetcode.com/`. The content script queries LeetCode for the signed-in username and checks it again before submitting the code. The Worker relies on the username reported by the extension. LeetCode cookies stay with LeetCode.
-3. A D1 batch reserves the code, updates the Discord-to-LeetCode mapping, issues credentials, and consumes the code. A new link starts paused. Relinking requires a code for the same Discord member, preserves the identity row, rotates credentials, and clears previous activity.
+3. A D1 batch reserves the code, updates the Discord-to-LeetCode mapping, issues credentials, and consumes the code. For new links, the popup preselects sharing and lets the member opt out before submitting. Sharing starts only after a successful claim. Relinking requires a code for the same Discord member, preserves the identity row and sharing preference, rotates credentials, and clears previous activity.
 4. The extension stores each community's credentials locally and restricts storage to trusted extension contexts where supported. Requests to community backends omit cookies and reject redirects. D1 stores SHA-256 hashes of the credentials.
 
 ### Link validation and removal
@@ -23,7 +23,7 @@ Only visits to `https://leetcode.com/problems/<slug>/` and its subpages qualify.
 
 Every two minutes the extension checks the latest eligible open problem and verifies that the current sign-in matches the recorded account. Each enabled community with that linked username receives the problem slug, title, tags, and its own heartbeat credential. A sign-out, mismatch, or failed sign-in check stops publication. One community's outage does not block another's updates.
 
-The Worker authenticates the heartbeat and records the latest activity using server time. Each panel displays activity received in the last five minutes from members with unexpired heartbeat credentials. It groups members by problem and disables mention notifications. Channel visibility determines who can see this feed.
+The Worker authenticates the heartbeat and records the latest activity using server time. Each panel displays activity received in the last five minutes from members with unexpired heartbeat credentials. It groups members by problem and disables mention notifications. Both the initial webhook edit and each subsequent refresh clear embeds and set Discord’s `SUPPRESS_EMBEDS` flag. The Markdown links remain clickable. Channel visibility determines who can see this feed.
 
 ## Activity panels
 

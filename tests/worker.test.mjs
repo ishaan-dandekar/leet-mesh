@@ -272,7 +272,10 @@ test("cron refreshes all valid saved panels in the configured guild only", async
   ]);
   for (const [, options] of edited) {
     assert.equal(options.method, "PATCH");
-    assert.deepEqual(JSON.parse(options.body).allowed_mentions.parse, []);
+    const panel = JSON.parse(options.body);
+    assert.equal(panel.flags, 4);
+    assert.deepEqual(panel.embeds, []);
+    assert.deepEqual(panel.allowed_mentions.parse, []);
   }
 });
 
@@ -303,7 +306,12 @@ test("an administrator creates a public panel and a member refreshes it with a f
   for (const call of calls) {
     assert.equal(call.headers["User-Agent"], "DiscordBot (https://github.com/ishaan-dandekar/leet-mesh, 1.0.1)");
   }
-  assert.deepEqual(JSON.parse(calls[1].body).allowed_mentions.parse, []);
+  for (const call of calls.slice(0, 2)) {
+    const panel = JSON.parse(call.body);
+    assert.equal(panel.flags, 4);
+    assert.deepEqual(panel.embeds, []);
+    assert.deepEqual(panel.allowed_mentions.parse, []);
+  }
   assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels").get().message_id, messageId);
 });
 
@@ -727,6 +735,8 @@ test("activity panels escape problem text and bound tags", async (t) => {
   });
   await worker.scheduled({}, f.env, f.ctx);
   assert.ok(panel.content.includes("[**\\[Two Sum\\]**](https://leetcode.com/problems/two-sum/)"));
+  assert.equal(panel.flags, 4);
+  assert.deepEqual(panel.embeds, []);
   assert.ok(panel.content.includes("\\_Arrays\\_"));
   assert.deepEqual(panel.allowed_mentions.parse, []);
 });

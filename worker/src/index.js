@@ -16,6 +16,7 @@ import {
 } from "./links.js";
 
 const ACTIVITY_ACTIVE_WINDOW_SECONDS = 5 * 60;
+const SUPPRESS_EMBEDS = 1 << 2;
 const DISCORD_SIGNATURE_MAX_SKEW_SECONDS = 5 * 60;
 const DISCORD_MAX_BODY_BYTES = 32 * 1024;
 const DISCORD_USER_AGENT = "DiscordBot (https://github.com/ishaan-dandekar/leet-mesh, 1.0.1)";
@@ -81,7 +82,9 @@ function privacyPolicyResponse() {
       software. LeetMesh lets you link a LeetCode username to your Discord account
       and share recent problem activity with the Discord communities you choose.
       You can connect more than one community and control sharing separately for
-      each one. New links start with sharing paused.
+      each one. When you link a new community, sharing is selected by default.
+      You can turn it off before linking or pause it at any time. Only problem
+      visits after you start sharing are eligible.
     </p>
 
     <h2>Data stored in your browser</h2>
@@ -116,7 +119,7 @@ function privacyPolicyResponse() {
       restricts them to its configured Discord server.
     </p>
     <p>
-      When you enable sharing for a community, its backend receives the problem slug,
+      While sharing is enabled for a community, its backend receives the problem slug,
       title, and topic tags for eligible visits under your linked LeetCode username.
       The backend records when it received the activity. It also stores Discord
       server, channel, and message IDs to update the activity panels.
@@ -495,6 +498,8 @@ async function activityPanelPayload(env, guildId) {
   const content = await getActivityPanelContent(env, guildId);
   return {
     content,
+    flags: SUPPRESS_EMBEDS,
+    embeds: [],
     allowed_mentions: {
       parse: [],
       users: [],

@@ -245,6 +245,22 @@ async function readUnlinkToken(request, { legacyField = false } = {}) {
   return TOKEN_PATTERN.test(token) ? { token } : { response: errorResponse(INVALID_LINK, 401) };
 }
 
+// A departed member may still have a valid unlink credential. Only discard it
+// when the mapping itself is gone or the credential has been replaced.
+function invalidLinkResponse() {
+  return json({ ok: false, code: "INVALID_LINK", error: INVALID_LINK }, 401);
+}
+
+export async function handleLinkStatus(request, env, guildId) {
+  const { token, response } = await readUnlinkToken(request);
+  if (response) return response;
+
+  const user = await env.DB.prepare(
+    `SELECT 1 FROM users WHERE discord_user_id IN (${accountForUnlinkToken})`,
+  ).bind(await hashToken(token), guildId).first();
+  return user ? json({ ok: true }) : invalidLinkResponse();
+}
+
 export async function handleExtensionUnlink(request, env, guildId) {
   const { token, response } = await readUnlinkToken(request, { legacyField: true });
   if (response) return response;
@@ -263,14 +279,15 @@ export async function unlinkDiscordAccount(env, interactionId, discordUserId) {
   const [receipt, deletion] = await env.DB.batch([
     interactionReceipt(env, interactionId, nonce, unixNow()),
     env.DB.prepare(
-      `DELETE FROM users WHERE discord_user_id = ?3 AND EXISTS (${processedInteraction})`,
+      `DELETE FROM users WHERE discord_user_id = ?3 AND EXISTS (${processedInteraction})
+       RETURNING discord_user_id`,
     ).bind(interactionId, nonce, discordUserId),
     env.DB.prepare(
       `DELETE FROM link_codes WHERE discord_user_id = ?3 AND EXISTS (${processedInteraction})`,
     ).bind(interactionId, nonce, discordUserId),
   ]);
   if (Number(receipt.meta?.changes) !== 1) return "duplicate";
-  return Number(deletion.meta?.changes) === 1 ? "unlinked" : "no-link";
+  return deletion.results[0]?.discord_user_id === discordUserId ? "unlinked" : "no-link";
 }
 
 async function revokeDepartedMember(env, guildId, unlinkHash, userId) {
@@ -318,7 +335,7 @@ export async function handleLinkRenew(request, env, guildId, checkMembership) {
      WHERE users.discord_user_id IN (${accountForUnlinkToken})`,
   ).bind(unlinkHash, guildId).first();
 
-  if (!user) return errorResponse(INVALID_LINK, 401);
+  if (!user) return invalidLinkResponse();
 
   let membership;
   try {

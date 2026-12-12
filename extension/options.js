@@ -40,7 +40,7 @@ function renderCommunity(community) {
   status.textContent = community.linkId
     ? `Linked as ${community.leetcodeUsername || "unknown"} · ${community.sharingEnabled ? "Sharing enabled" : "Sharing paused"}`
     : "Ready to link in the popup.";
-  if (community.revoked) status.textContent = "Sharing paused · Relink needed.";
+  if (community.revoked) status.textContent = "Link inactive · Reconnect in the popup.";
   if (!community.hasAccess) status.textContent += " · Chrome access needed";
 
   const actions = document.createElement("div");
@@ -152,3 +152,4 @@ chrome.permissions.onAdded.addListener(handleCommunityChange);
 chrome.permissions.onRemoved.addListener(handleCommunityChange);
 
 refreshCommunities().catch(showError);
+request("leetmesh:check-links").catch(showError);

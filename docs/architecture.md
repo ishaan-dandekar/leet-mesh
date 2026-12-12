@@ -22,6 +22,7 @@ Identity and activity tables assume a dedicated database. Reuse an existing D1 d
 
 - `POST /discord/interactions` accepts signed Discord setup, command, and button events.
 - `POST /api/link/claim` redeems a code and creates or explicitly updates a link.
+- `POST /api/link/status` checks the saved unlink credential without rotating credentials, contacting Discord, or publishing activity.
 - `POST /api/link/renew` checks Discord membership and rotates the heartbeat credential.
 - `POST /api/link/unlink` removes a link with its browser unlink credential.
 - `POST /api/activity/heartbeat` authenticates the heartbeat credential and updates the latest activity.

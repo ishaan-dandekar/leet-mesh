@@ -94,6 +94,8 @@ unset DISCORD_BOT_TOKEN
 
 The registration script reads `commands.json`. Administrators use `/link` to post the linking panel. `/activity` creates or refreshes a persistent panel in an approved channel. Members can run `/unlink` to remove their own link from this server.
 
+The first panel uses the interaction webhook. Command and scheduled refreshes use the Worker’s `DISCORD_BOT_TOKEN` secret. If Discord rejects a refresh, verify that the secret is the raw bot token for the application that created the panel, without the `Bot ` prefix. Setting the token locally for command registration does not configure the Worker. Check the bot’s access to the approved channel as well.
+
 ### 4. Connect the extension
 
 Until the Chrome Web Store release is available, load `extension/` as an unpacked extension from `chrome://extensions` with Developer mode enabled. Open **Manage communities** in the extension and add the HTTPS origin of your Worker, such as `https://your-worker.your-subdomain.workers.dev`. Chrome asks for access to each origin you add. Share one canonical URL per deployment so members can recognize and reuse the same connection.
@@ -108,6 +110,8 @@ Share the Worker URL with community members. They can then:
 The code expires after ten minutes and can be used once. If you change accounts or rename your account in LeetCode, switch back to the linked username to resume sharing or use **Relink account** in the extension. Generate a fresh code from the **same Discord account** in the same server. A successful relink updates the existing mapping, rotates credentials, and clears previous activity. The extension stores separate heartbeat and unlink credentials locally. The Worker stores their SHA-256 hashes. Your browser uses the unlink credential to renew the expiring heartbeat credential after Discord confirms you are still a member.
 
 New links start paused. Enabling or resuming sharing applies to new problem visits. **Pause sharing** stops future activity updates for the selected community. Its existing activity ages out on panel refresh. **Unlink account** in the extension or `/unlink` in Discord removes that community's mapping, credentials, outstanding link codes, and latest activity. A failed browser unlink leaves sharing paused so you can retry. The Discord panel updates on its next successful refresh.
+
+Opening the popup or settings checks saved links even while sharing is paused. This sends only the unlink credential to each link’s own backend. If the backend confirms that the link was removed or replaced, the extension clears the saved credentials and prompts you to reconnect. Temporary outages leave saved links intact.
 
 ## Data and deployment ownership
 

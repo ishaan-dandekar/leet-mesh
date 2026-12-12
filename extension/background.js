@@ -317,6 +317,7 @@ function sendHeartbeat() {
 
 const browserActions = {
   "leetmesh:get-state": () => LeetMeshSession.currentState(),
+  "leetmesh:check-links": () => LeetMeshSession.checkLinks(),
   "leetmesh:add-server": (message) => LeetMeshSession.addServer(message),
   "leetmesh:claim": (message) => LeetMeshSession.claimLink(message),
   "leetmesh:set-sharing": (message) => LeetMeshSession.setSharing(message),

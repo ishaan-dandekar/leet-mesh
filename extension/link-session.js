@@ -103,9 +103,9 @@
         backendUrl: entry.backendUrl,
         name: entry.name,
         linkId: entry.session?.id ?? null,
-        leetcodeUsername: entry.session?.leetcodeUsername ?? null,
-        sharingEnabled: Boolean(entry.session) && entry.sharingSince !== null,
-        revoked: Boolean(entry.session?.revoked),
+        leetcodeUsername: entry.session?.revoked ? null : entry.session?.leetcodeUsername ?? null,
+        sharingEnabled: Boolean(entry.session) && !entry.session.revoked && entry.sharingSince !== null,
+        revoked: Boolean(entry.invalidated || entry.session?.revoked),
         hasAccess: await hasBackendAccess(entry.backendUrl),
       }))),
     };
@@ -164,7 +164,8 @@
         entries[backendUrl] = {
           ...current,
           session,
-          sharingSince: current.sharingSince === null ? null : Date.now(),
+          invalidated: false,
+          sharingSince: current.sharingSince === null || current.session?.revoked ? null : Date.now(),
         };
       });
       return { leetcodeUsername: session.leetcodeUsername };
@@ -244,6 +245,30 @@
     return matchingEntry(await getCommunities(), entry);
   }
 
+  function invalidateLink(entry) {
+    entry.session = null;
+    entry.sharingSince = null;
+    entry.invalidated = true;
+  }
+
+  // Check on opening the UI, even when paused or without a recent visit.
+  // Keep this read outside the mutation queue so it can't delay a relink.
+  async function checkLinks() {
+    const entries = Object.values(await getCommunities());
+    await Promise.allSettled(entries.map(async (entry) => {
+      const { backendUrl, session } = entry;
+      if (!session || session.backendUrl !== backendUrl) return;
+      const result = await requestBackend(backendUrl, "/api/link/status", {
+        unlinkToken: session.unlinkToken,
+      });
+      if (result.status !== 401 || result.data?.code !== "INVALID_LINK") return;
+      await changeCommunity(backendUrl, () => updateCommunities((entries) => {
+        const latest = matchingEntry(entries, entry);
+        if (latest && latest.session.heartbeatToken === session.heartbeatToken) invalidateLink(latest);
+      }));
+    }));
+  }
+
   function renew(entry) {
     const { backendUrl } = entry;
     return changeCommunity(backendUrl, async () => {
@@ -259,7 +284,13 @@
         const latest = matchingEntry(entries, current);
         if (!latest || latest.session.heartbeatToken !== current.session.heartbeatToken) return null;
         if (result.status === 401) {
-          latest.session = { ...latest.session, heartbeatToken: null, heartbeatExpiresAt: null, revoked: true };
+          if (result.data?.code === "INVALID_LINK") {
+            invalidateLink(latest);
+          } else {
+            // Membership denial still allows explicit unlink with the saved credential.
+            latest.sharingSince = null;
+            latest.session = { ...latest.session, heartbeatToken: null, heartbeatExpiresAt: null, revoked: true };
+          }
           return null;
         }
         if (result.data.unlinkToken !== current.session.unlinkToken ||
@@ -285,6 +316,7 @@
 
   globalThis.LeetMeshSession = {
     addServer,
+    checkLinks,
     claimLink,
     currentCommunity,
     currentState,

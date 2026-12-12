@@ -7,6 +7,7 @@ const communityOrigin = document.getElementById("communityOrigin");
 const accessStatus = document.getElementById("accessStatus");
 const codeInput = document.getElementById("code");
 const usernameEl = document.getElementById("username");
+const linkedAccount = document.getElementById("linkedAccount");
 const linkedUsernameEl = document.getElementById("linkedUsername");
 const linkedStatusEl = document.getElementById("linkedStatus");
 const linkButton = document.getElementById("link");
@@ -70,7 +71,7 @@ function renderChoices() {
 
 function linkedStatus(community) {
   if (community.revoked) {
-    return "Sharing is paused. Relink with a fresh code to reconnect. If another browser replaced this link, unlink it here before reconnecting.";
+    return "This link is no longer active. Sharing is paused. Relink with a fresh code or unlink this account.";
   }
   if (!community.sharingEnabled) return "Sharing is paused for this community.";
   if (!community.hasAccess) return "Sharing is paused until you restore browser access.";
@@ -101,6 +102,7 @@ function render() {
   accessStatus.textContent = community.hasAccess ? "" : "Restore Chrome access in Manage communities.";
   accessStatus.classList.toggle("hidden", community.hasAccess);
   linkedView.classList.toggle("hidden", !linked);
+  linkedAccount.classList.toggle("hidden", community.revoked);
   linkView.classList.toggle("hidden", !showLinkForm);
   linkedUsernameEl.textContent = community.leetcodeUsername || "Unknown";
   linkedStatusEl.textContent = linked ? linkedStatus(community) : "";
@@ -123,6 +125,9 @@ function render() {
   linkHelp.textContent = relinking
     ? "Generate a fresh code using the same Discord account."
     : "New links start paused. Enable sharing for this community after linking.";
+  if (community.revoked && !linked) {
+    linkHelp.textContent = "This browser’s link is no longer valid. Sharing is off. Generate a new Discord code to reconnect.";
+  }
 }
 
 async function refreshCommunities() {
@@ -278,4 +283,5 @@ chrome.permissions.onAdded.addListener(handleCommunityChange);
 chrome.permissions.onRemoved.addListener(handleCommunityChange);
 
 refreshCommunities().catch(showLoadError);
+request("leetmesh:check-links").catch(showLoadError);
 refreshAccount();

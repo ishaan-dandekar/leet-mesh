@@ -28,19 +28,24 @@ function database(t) {
     sql.exec(readFileSync(new URL(name, migrations), "utf8"));
   }
 
+  // D1 includes changes made by triggers and foreign key actions, even with RETURNING.
+  const total = sql.prepare("SELECT total_changes() AS count");
   function statement(query, args = []) {
     const native = sql.prepare(query);
+    function execute() {
+      const before = total.get().count;
+      const results = native.all(...args);
+      return { results, meta: { changes: total.get().count - before } };
+    }
     return {
       bind: (...values) => statement(query, values),
-      execute: () => native.columns().length
-        ? { results: native.all(...args), meta: { changes: 0 } }
-        : { results: [], meta: { changes: native.run(...args).changes } },
+      execute,
       first: async () => {
         await db.beforeFirst?.(query);
         return native.get(...args) ?? null;
       },
-      all: async () => ({ results: native.all(...args) }),
-      run: async () => ({ meta: { changes: native.run(...args).changes } }),
+      all: async () => execute(),
+      run: async () => execute(),
     };
   }
 
@@ -221,6 +226,168 @@ test("activity panel publication requires an approved channel and cron filters b
   assert.deepEqual(JSON.parse(edited[1][1].body).allowed_mentions.parse, []);
 });
 
+test("two fresh activity commands create via webhook then refresh the saved message as the bot", async (t) => {
+  const f = fixture(t);
+  const calls = [];
+  const messageId = "123456789012345686";
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json({ id: messageId });
+  });
+
+  for (const token of ["first", "second"]) {
+    const event = f.event({ type: 2, token, data: { name: "activity" } });
+    assert.equal((await (await f.interaction(event)).json()).type, 5);
+    await Promise.all(f.pending);
+  }
+  const api = "https://discord.com/api/v10";
+  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
+    ["PATCH", `${api}/webhooks/${APPLICATION}/first/messages/@original`],
+    ["PATCH", `${api}/channels/${CHANNEL}/messages/${messageId}`],
+    ["DELETE", `${api}/webhooks/${APPLICATION}/second/messages/@original`],
+  ]);
+  assert.equal(calls[0].headers.Authorization, undefined);
+  assert.equal(calls[1].headers.Authorization, "Bot " + f.env.DISCORD_BOT_TOKEN);
+  assert.deepEqual(JSON.parse(calls[1].body).allowed_mentions.parse, []);
+  assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels").get().message_id, messageId);
+});
+
+test("failed webhook creation releases the channel for a fresh activity command", async (t) => {
+  const f = fixture(t);
+  const log = t.mock.method(console, "error", () => {});
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url, content: JSON.parse(options.body).content });
+    if (calls.length === 1) return new Response("private response", { status: 502 });
+    return Response.json({ id: "123456789012345686" });
+  });
+  async function activity() {
+    await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+    await Promise.all(f.pending);
+  }
+  await activity();
+  assert.equal(f.sql.prepare("SELECT COUNT(*) AS n FROM activity_panels").get().n, 0);
+  assert.match(calls[1].content, /could not create/);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls.map((call) => call.arguments)), /private response|synthetic-/);
+  await activity();
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(({ url }) => url.includes("/webhooks/")));
+  assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels").get().message_id, "123456789012345686");
+});
+
+test("activity reports a missing bot secret before creating or refreshing a panel", async (t) => {
+  const f = fixture(t);
+  delete f.env.DISCORD_BOT_TOKEN;
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  for (const existing of [false, true]) {
+    if (existing) f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
+    const reply = await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+    const { data } = await reply.json();
+    assert.equal(data.flags, 64);
+    assert.match(data.content, /DISCORD_BOT_TOKEN/);
+  }
+  assert.equal(f.pending.length, 0);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("activity catches a mismatched webhook application before deferring", async (t) => {
+  const f = fixture(t);
+  f.env.DISCORD_APPLICATION_ID = OTHER_GUILD;
+  const reply = await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+  const { data } = await reply.json();
+  assert.equal(data.flags, 64);
+  assert.match(data.content, /DISCORD_APPLICATION_ID/);
+  assert.equal(f.pending.length, 0);
+});
+
+for (const [status, code, guidance] of [
+  [401, 0, /DISCORD_BOT_TOKEN/],
+  [400, 50014, /DISCORD_BOT_TOKEN/],
+  [403, 50013, /permission/i],
+  [403, 50005, /own|author/i],
+  [404, 10003, /channel/i],
+  [502, 0, /try again/i],
+  [429, 0, /rate limit/i],
+]) {
+  test(`activity refresh handles Discord ${status} (code ${code}) without losing the saved panel`, async (t) => {
+    const f = fixture(t);
+    f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
+    const log = t.mock.method(console, "error", () => {});
+    const replies = [];
+    const methods = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      methods.push(options.method);
+      if (url.includes("/channels/")) {
+        return Response.json({ code, message: "private response", retry_after: 0 }, { status });
+      }
+      replies.push(JSON.parse(options.body).content);
+      return Response.json({});
+    });
+    await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+    await Promise.all(f.pending);
+    assert.deepEqual(methods, Array(status === 429 ? 4 : 2).fill("PATCH"));
+    assert.equal(replies.length, 1);
+    assert.match(replies[0], guidance);
+    assert.equal(f.sql.prepare("SELECT updated_at FROM activity_panels").get().updated_at, 0);
+    const diagnostics = JSON.stringify([replies, log.mock.calls.map((call) => call.arguments)]);
+    assert.doesNotMatch(diagnostics, /synthetic-|private response/);
+    assert.match(diagnostics, new RegExp(String(status)));
+  });
+}
+
+test("a successful activity refresh survives failed interaction cleanup", async (t) => {
+  const f = fixture(t);
+  f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
+  const log = t.mock.method(console, "error", () => {});
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push([url, options.method, options.body]);
+    if (options.method === "DELETE") return new Response("private response", { status: 500 });
+    return Response.json({});
+  });
+  await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+  await Promise.all(f.pending);
+  assert.ok(f.sql.prepare("SELECT updated_at FROM activity_panels").get().updated_at > 0);
+  assert.deepEqual(calls.map(([, method]) => method), ["PATCH", "DELETE", "PATCH"]);
+  assert.match(calls[2][0], /webhooks/);
+  assert.match(JSON.parse(calls[2][2]).content, /panel refreshed/i);
+  const diagnostics = JSON.stringify(log.mock.calls.map((call) => call.arguments));
+  assert.match(diagnostics, /cleanup/i);
+  assert.doesNotMatch(diagnostics, /private response|synthetic-/);
+});
+
+test("a failed timestamp write after PATCH does not report a refresh failure", async (t) => {
+  const f = fixture(t);
+  f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
+  f.sql.exec(`CREATE TRIGGER fail_timestamp BEFORE UPDATE ON activity_panels
+    BEGIN SELECT RAISE(ABORT, 'write failed'); END;`);
+  const log = t.mock.method(console, "error", () => {});
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push(options.method);
+    return Response.json({});
+  });
+  await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+  await Promise.all(f.pending);
+  assert.deepEqual(calls, ["PATCH", "DELETE"]);
+  assert.match(log.mock.calls[0].arguments[0], /timestamp/);
+});
+
+test("Discord Unknown Message replaces a deleted panel and saves its new ID", async (t) => {
+  const f = fixture(t);
+  f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push(options.method);
+    if (options.method === "PATCH") return Response.json({ code: 10008 }, { status: 404 });
+    return Response.json({ id: "123456789012345687" });
+  });
+  await f.interaction(f.event({ type: 2, data: { name: "activity" } }));
+  await Promise.all(f.pending);
+  assert.deepEqual(calls, ["PATCH", "POST", "DELETE"]);
+  assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels").get().message_id, "123456789012345687");
+});
+
 test("relink preserves the identity row, requires the same member, and rotates credentials", async (t) => {
   const f = fixture(t);
   const original = await f.link("before");
@@ -331,10 +498,54 @@ test("Discord outage preserves access, and a confirmed departure revokes sharing
   assert.equal((await renew()).status, 503);
   assert.equal((await f.heartbeat(linked.heartbeatToken)).status, 200);
   discord = { status: 404, code: 10007 };
-  assert.equal((await renew()).status, 401);
+  const denied = await renew();
+  assert.equal(denied.status, 401);
+  assert.notEqual((await denied.json()).code, "INVALID_LINK");
+  assert.equal((await f.post("/api/link/status", { unlinkToken: linked.unlinkToken })).status, 200);
   assert.equal((await f.heartbeat(linked.heartbeatToken)).status, 401);
   assert.equal(f.sql.prepare("SELECT COUNT(*) AS count FROM activity").get().count, 0);
   assert.equal((await f.post("/api/link/unlink", { unlinkToken: linked.unlinkToken })).status, 200);
+});
+
+test("link status is read-only, guild scoped, and detects Discord unlink even with an expired heartbeat", async (t) => {
+  const f = fixture(t);
+  const { unlinkToken } = await f.link();
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  f.sql.exec("UPDATE link_credentials SET heartbeat_expires_at = 0");
+  const status = () => f.post("/api/link/status", { unlinkToken });
+  const before = f.sql.prepare("SELECT total_changes() AS n").get().n;
+  assert.deepEqual(await (await status()).json(), { ok: true });
+  f.env.DISCORD_GUILD_ID = OTHER_GUILD;
+  assert.equal((await status()).status, 401);
+  f.env.DISCORD_GUILD_ID = GUILD;
+  assert.equal(f.sql.prepare("SELECT total_changes() AS n").get().n, before);
+  await f.interaction(f.event({ type: 2, data: { name: "unlink" } }));
+  for (const response of [await status(), await f.post("/api/link/renew", { unlinkToken })]) {
+    assert.equal(response.status, 401);
+    assert.equal((await response.json()).code, "INVALID_LINK");
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("Discord unlink reports the deleted user despite cascades and trigger cleanup", async (t) => {
+  const f = fixture(t);
+  const linked = await f.link();
+  await f.issueCode();
+  await f.heartbeat(linked.heartbeatToken);
+  f.sql.prepare("INSERT INTO link_tokens VALUES (?, ?, 1)").run("legacy-hash", MEMBER);
+  const batch = t.mock.method(f.db, "batch");
+  const unlink = () => f.interaction(f.event({ type: 2, data: { name: "unlink" } }));
+  const reply = await (await unlink()).json();
+  const [, deletion] = await batch.mock.calls[0].result;
+  assert.equal(deletion.meta.changes, 5);
+  assert.equal(reply.data.flags, 64);
+  assert.equal(reply.data.content, "Your LeetMesh account was unlinked from this server.");
+  for (const table of ["users", "activity", "link_tokens", "link_credentials", "link_codes"]) {
+    assert.equal(f.sql.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0);
+  }
+  await f.issueCode();
+  assert.match((await (await unlink()).json()).data.content, /do not have a LeetMesh account linked/);
+  assert.equal(f.sql.prepare("SELECT COUNT(*) AS count FROM link_codes").get().count, 0);
 });
 
 test("duplicate Discord interactions cannot regenerate a link code or delete a later link", async (t) => {
@@ -349,11 +560,11 @@ test("duplicate Discord interactions cannot regenerate a link code or delete a l
   await f.link("other", OTHER_MEMBER);
 
   const unlink = f.event({ type: 2, data: { name: "unlink" } });
-  await f.interaction(unlink);
+  assert.match((await (await f.interaction(unlink)).json()).data.content, /was unlinked/);
   assert.equal(f.sql.prepare("SELECT COUNT(*) AS count FROM users WHERE discord_user_id = ?").get(MEMBER).count, 0);
   assert.equal(f.sql.prepare("SELECT COUNT(*) AS count FROM users WHERE discord_user_id = ?").get(OTHER_MEMBER).count, 1);
   await f.link("reconnected");
-  await f.interaction(unlink);
+  assert.match((await (await f.interaction(unlink)).json()).data.content, /already handled/);
   assert.equal(f.sql.prepare("SELECT leetcode_username FROM users WHERE discord_user_id = ?").get(MEMBER).leetcode_username, "reconnected");
 });
 

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-const scriptNames = ["backend-config.js", "link-session.js", "background.js"];
+const scriptNames = ["backend-config.js", "link-session.js", "background.js", "popup.js"];
 const scripts = Object.fromEntries(await Promise.all(scriptNames.map(async (name) => [
   name,
   await readFile(new URL("../extension/" + name, import.meta.url), "utf8"),
@@ -83,6 +83,7 @@ function loadExtension({
   let usernameLookups = 0;
   let userStatus = { ok: true, username: sharedUsername };
   let onMessage;
+  let onStorageChange;
 
   class Clock extends Date {
     static now() { return time; }
@@ -136,6 +137,7 @@ function loadExtension({
           },
           async set(values) {
             Object.assign(store, structuredClone(values));
+            onStorageChange?.(values, "local");
           },
           async remove(names) {
             if (typeof names === "string") names = [names];
@@ -179,6 +181,30 @@ function loadExtension({
       else activePermissions.delete(origin);
     },
     advance(milliseconds = 1_000) { time += milliseconds; },
+    async openPopup() {
+      const elements = {};
+      const document = {
+        createElement: () => ({}),
+        getElementById(id) {
+          const element = {
+            addEventListener(type, handler) { this[type] = handler; },
+            classList: { toggle(name, value) { element[name] = value; } },
+            replaceChildren() {},
+            append() {},
+          };
+          return elements[id] = element;
+        },
+      };
+      const chrome = {
+        runtime: { sendMessage: ({ type, ...fields }) => this.message(type.slice("leetmesh:".length), fields) },
+        storage: { onChanged: { addListener(handler) { onStorageChange = handler; } } },
+        permissions: { onAdded: fixtureEvent(), onRemoved: fixtureEvent() },
+        tabs: scope.chrome.tabs,
+      };
+      vm.runInNewContext(scripts["popup.js"], { chrome, document, URL });
+      await new Promise((resolve) => setImmediate(resolve));
+      return elements;
+    },
     visit() { return vm.runInContext("chrome.tabs.get(5).then(rememberCurrentVisit)", scope); },
     heartbeat() { return vm.runInContext("sendHeartbeat()", scope); },
     message(type, fields = {}, sender = popupUrl) {
@@ -350,6 +376,116 @@ test("rechecks the LeetCode account before retrying a rejected heartbeat", async
   assert.deepEqual(alphaPaths, ["/api/activity/heartbeat", "/api/link/renew"]);
   assert.equal(extension.entry(alpha).session.heartbeatToken, rotatedHeartbeat);
   assert.equal(extension.entry(beta).session.heartbeatToken, betaHeartbeat);
+});
+
+test("opening the popup checks a paused link and replaces the linked account with reconnection help", async () => {
+  const response = Promise.withResolvers();
+  const extension = loadExtension({
+    entries: { [alpha]: entry(alpha, { sharingSince: null }) },
+    route: () => response.promise,
+  });
+  const popup = await extension.openPopup();
+  popup.community.value = alpha;
+  popup.community.change();
+  assert.equal(extension.calls[0].path, "/api/link/status");
+  response.resolve(json({ ok: false, code: "INVALID_LINK" }, 401));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(popup.linkedView.hidden, true);
+  assert.equal(popup.linkView.hidden, false);
+  assert.match(popup.linkHelp.textContent, /no longer valid/);
+  assert.equal(extension.calls.length, 1);
+});
+
+for (const paused of [true, false]) {
+  test(`remote unlink clears the saved link on UI check with sharing ${paused ? "paused" : "enabled"}`, async () => {
+    const extension = loadExtension({
+      entries: { [alpha]: entry(alpha, paused ? { sharingSince: null } : {}), [beta]: entry(beta) },
+      route: ({ origin, path }) => {
+        if (path === "/api/link/claim") return json(credentials(alpha, { unlinkToken: rotatedUnlink }));
+        return origin === alpha ? json({ ok: false, code: "INVALID_LINK" }, 401) : json();
+      },
+    });
+    const originalBeta = structuredClone(extension.entry(beta));
+    extension.store.recentProblemPages = [];
+    assert.equal((await extension.message("check-links")).ok, true);
+    assert.deepEqual(extension.calls.map(({ origin, path, request }) => [origin, path, request]), [
+      [alpha, "/api/link/status", { unlinkToken: alphaUnlink }],
+      [beta, "/api/link/status", { unlinkToken: betaUnlink }],
+    ]);
+    assert.equal(extension.entry(alpha).session, null);
+    assert.equal(extension.entry(alpha).sharingSince, null);
+    assert.deepEqual(extension.entry(beta), originalBeta);
+    const state = await extension.message("get-state");
+    const community = state.communities.find(({ backendUrl }) => backendUrl === alpha);
+    assert.equal(community.revoked, true);
+    assert.equal(community.sharingEnabled, false);
+    assert.equal(community.linkId, null);
+    assert.equal(community.leetcodeUsername, null);
+    assert.equal((await claim(extension, alpha)).ok, true);
+    assert.equal("unlinkToken" in extension.calls.at(-1).request, false);
+    assert.equal(extension.entry(alpha).sharingSince, null);
+    assert.equal((await extension.message("get-state")).communities[0].revoked, false);
+  });
+}
+
+test("link checks preserve credentials during outages, unknown responses and permission loss", async () => {
+  const extension = loadExtension({
+    entries: { [alpha]: entry(alpha, { sharingSince: null }), [beta]: entry(beta) },
+    route: ({ origin }) => {
+      if (origin === alpha) throw new Error("offline");
+      return json({ ok: false }, 503);
+    },
+  });
+  const original = structuredClone(extension.store.communityLinks);
+  await extension.message("check-links");
+  assert.equal(extension.calls.length, 2);
+  assert.deepEqual(extension.store.communityLinks, original);
+  extension.setPermission(alpha, false);
+  await extension.message("check-links");
+  assert.deepEqual(extension.calls.map(({ origin }) => origin), [alpha, beta, beta]);
+  assert.deepEqual(extension.store.communityLinks, original);
+
+  for (const status of [401, 404]) {
+    const older = loadExtension({ route: () => json({ ok: false }, status) });
+    const before = structuredClone(older.store.communityLinks);
+    await older.message("check-links");
+    assert.deepEqual(older.store.communityLinks, before);
+  }
+});
+
+test("a delayed status rejection cannot invalidate a replacement link", async () => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const extension = loadExtension({
+    entries: { [alpha]: entry(alpha) },
+    route: ({ path }) => {
+      if (path === "/api/link/status") {
+        started.resolve();
+        return response.promise;
+      }
+      return json(credentials(alpha, { unlinkToken: rotatedUnlink, heartbeatToken: rotatedHeartbeat }));
+    },
+  });
+  const pending = extension.message("check-links");
+  await started.promise;
+  assert.equal((await claim(extension, alpha, alphaLink)).ok, true);
+  const replacement = structuredClone(extension.entry(alpha));
+  response.resolve(json({ ok: false, code: "INVALID_LINK" }, 401));
+  await pending;
+  assert.deepEqual(extension.entry(alpha), replacement);
+});
+
+test("heartbeat renewal distinguishes an invalidated link from a temporary outage", async () => {
+  const extension = loadExtension({
+    route: ({ origin, path }) => path === "/api/link/renew" && origin === beta
+      ? json({ ok: false }, 503)
+      : json({ ok: false, code: "INVALID_LINK" }, 401),
+  });
+  const originalBeta = structuredClone(extension.entry(beta));
+  await extension.heartbeat();
+  assert.equal(extension.entry(alpha).session, null);
+  assert.equal(extension.entry(alpha).sharingSince, null);
+  assert.deepEqual(extension.entry(beta), originalBeta);
 });
 
 test("renewal denial revokes only the affected link and leaves it available to unlink", async () => {

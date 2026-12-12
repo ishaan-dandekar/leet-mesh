@@ -40,6 +40,8 @@ The Worker verifies Discord's signature and timestamp before processing requests
 
 Panel locations are managed entirely through Discord and D1. Review saved panels and channel visibility before updating an existing deployment. Deleting a panel leaves other panels, member links, and activity records intact.
 
+The Worker and registration script identify the client using Discord's bot User-Agent format. Bot requests for panel edits and membership checks use [manual redirect handling](https://developers.cloudflare.com/workers/runtime-apis/request/#redirect-handling) so the Worker can reject redirects without forwarding the bot token. Failure logs include the operation, HTTP status and Discord code when available. See [panel troubleshooting](../README.md#check-a-panel-that-stopped-updating) for operator checks.
+
 ## Worker endpoints
 
 - `POST /discord/interactions` accepts signed Discord setup, command, and button events.

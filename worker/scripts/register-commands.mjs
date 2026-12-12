@@ -29,7 +29,7 @@ const response = await fetch(
     headers: {
       Authorization: `Bot ${botToken}`,
       "Content-Type": "application/json",
-      "User-Agent": "LeetMesh/1.0.1 (https://github.com/ishaan-dandekar/leet-mesh)",
+      "User-Agent": "DiscordBot (https://github.com/ishaan-dandekar/leet-mesh, 1.0.1)",
     },
     body: JSON.stringify(commands),
   },

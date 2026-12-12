@@ -18,6 +18,7 @@ import {
 const ACTIVITY_ACTIVE_WINDOW_SECONDS = 5 * 60;
 const DISCORD_SIGNATURE_MAX_SKEW_SECONDS = 5 * 60;
 const DISCORD_MAX_BODY_BYTES = 32 * 1024;
+const DISCORD_USER_AGENT = "DiscordBot (https://github.com/ishaan-dandekar/leet-mesh, 1.0.1)";
 
 const ephemeralMessage = (content) =>
   json({
@@ -209,12 +210,13 @@ function discordError(status, code) {
   return error;
 }
 
-// Fetch errors can contain webhook URLs. Only log the operation and numeric Discord diagnostics.
+// Keep diagnostics in a single string so tails preserve the fields. Fetch
+// errors can include webhook URLs, so never log exception text or bodies.
 function logPanelError(operation, error) {
-  console.error("LeetMesh activity " + operation + " failed", {
-    status: Number.isInteger(error.status) ? error.status : undefined,
-    discordCode: Number.isInteger(error.discordCode) ? error.discordCode : undefined,
-  });
+  const status = Number.isInteger(error?.status) ? `HTTP ${error.status}` : "no HTTP status";
+  const code = Number.isInteger(error?.discordCode) ? `, Discord ${error.discordCode}` : "";
+  const kind = error instanceof TypeError ? ", TypeError" : "";
+  console.error(`LeetMesh activity ${operation} failed (${status}${code}${kind})`);
 }
 
 async function deleteOriginalInteractionResponse(interaction, env) {
@@ -232,6 +234,7 @@ async function deleteOriginalInteractionResponse(interaction, env) {
       "/messages/@original",
     {
       method: "DELETE",
+      headers: { "User-Agent": DISCORD_USER_AGENT },
     },
   );
 
@@ -256,6 +259,7 @@ async function editOriginalInteractionResponse(interaction, env, body) {
     {
       method: "PATCH",
       headers: {
+        "User-Agent": DISCORD_USER_AGENT,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
@@ -417,10 +421,13 @@ async function discordBotRequest(env, path, options = {}, attempt = 0) {
   }
 
   const response = await fetch("https://discord.com/api/v10" + path, {
-    redirect: "error",
     ...options,
+    // This Worker's compatibility date rejects redirect: "error" before
+    // sending. Never follow a redirect with the bot's Authorization header.
+    redirect: "manual",
     headers: {
       "Authorization": `Bot ${token}`,
+      "User-Agent": DISCORD_USER_AGENT,
       "Content-Type": "application/json",
       ...(options.headers || {}),
     },
@@ -572,6 +579,9 @@ function refreshFailureMessage(error) {
   }
   if (error.discordCode === 50005) {
     return prefix + "The bot can only edit its own messages. Check that DISCORD_BOT_TOKEN belongs to the application that created the panel.";
+  }
+  if (error.discordCode === 40333) {
+    return prefix + "Discord blocked the bot’s request. Ask the operator to check the Worker’s Discord API access.";
   }
   if (error.status === 403 || error.status === 404) {
     return prefix + "Check the bot’s channel access and permissions to view the channel and send messages.";

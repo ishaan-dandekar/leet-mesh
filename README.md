@@ -103,11 +103,23 @@ node scripts/register-commands.mjs
 unset DISCORD_BOT_TOKEN
 ```
 
-The registration script reads `commands.json`. Entering a token for command registration only sets it in your shell. The Worker needs its own `DISCORD_BOT_TOKEN` secret for refreshes and membership checks. If Discord rejects a refresh, check that the token belongs to the application that posted the panel, omits the `Bot ` prefix, and that the bot still has channel access.
+The registration script reads `commands.json`. Entering a token for command registration only sets it in your shell. The Worker needs its own `DISCORD_BOT_TOKEN` secret for refreshes and membership checks.
 
 ### 4. Set up the server
 
 As a Discord administrator, run `/link` in the linking channel and `/activity` in each channel where you want to show the feed. Share one canonical Worker origin, such as `https://your-worker.your-subdomain.workers.dev`, with members. They can follow [Link your account](#link-your-account).
+
+### Check a panel that stopped updating
+
+Run `/activity` in the panel channel and check the panel's **Last updated** time. Creation uses Discord's interaction webhook. Refreshes use the bot token, so a successful first post only verifies the creation path.
+
+The Worker logs the failed operation and available [Discord error codes](https://docs.discord.com/developers/topics/opcodes-and-status-codes).
+
+- **HTTP 401 or Discord 50014** — Verify the Worker secret contains the current raw bot token without the `Bot ` prefix.
+- **Discord 50005** — Check that the token belongs to the bot that posted this panel.
+- **Discord 50001 or 50013** — Check the bot's access to the channel and its permissions there.
+- **Discord 40333** — Discord blocked the request. Check the deployment's [bot User-Agent](https://docs.discord.com/developers/reference#user-agent) and API access.
+- **Interaction cleanup failed** — Check the panel timestamp. The edit can succeed even if Discord rejects removal of the temporary response.
 
 ## Data and deployment ownership
 

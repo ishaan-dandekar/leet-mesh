@@ -299,6 +299,10 @@ test("an administrator creates a public panel and a member refreshes it with a f
   ]);
   assert.equal(calls[0].headers.Authorization, undefined);
   assert.equal(calls[1].headers.Authorization, "Bot " + f.env.DISCORD_BOT_TOKEN);
+  assert.equal(calls[1].redirect, "manual");
+  for (const call of calls) {
+    assert.equal(call.headers["User-Agent"], "DiscordBot (https://github.com/ishaan-dandekar/leet-mesh, 1.0.1)");
+  }
   assert.deepEqual(JSON.parse(calls[1].body).allowed_mentions.parse, []);
   assert.equal(f.sql.prepare("SELECT message_id FROM activity_panels").get().message_id, messageId);
 });
@@ -356,6 +360,7 @@ for (const [status, code, guidance] of [
   [400, 50014, /DISCORD_BOT_TOKEN/],
   [403, 50013, /permission/i],
   [403, 50005, /own|author/i],
+  [403, 40333, /blocked/],
   [404, 10003, /channel/i],
   [502, 0, /try again/i],
   [429, 0, /rate limit/i],
@@ -383,8 +388,38 @@ for (const [status, code, guidance] of [
     const diagnostics = JSON.stringify([replies, log.mock.calls.map((call) => call.arguments)]);
     assert.doesNotMatch(diagnostics, /synthetic-|private response/);
     assert.match(diagnostics, new RegExp(String(status)));
+    assert.ok(log.mock.calls[0].arguments[0].includes(`HTTP ${status}, Discord ${code}`));
   });
 }
+
+test("bot requests reject redirects without following them for panels or membership", async (t) => {
+  const f = fixture(t);
+  const linked = await f.link();
+  f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
+  const log = t.mock.method(console, "error", () => {});
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push([new URL(url).origin, options.redirect]);
+    return Response.redirect("https://other.example/", 307);
+  });
+  await worker.scheduled({}, f.env);
+  assert.match(log.mock.calls[0].arguments[0], /HTTP 307/);
+  assert.equal(f.sql.prepare("SELECT updated_at FROM activity_panels").get().updated_at, 0);
+  assert.equal((await f.post("/api/link/renew", { unlinkToken: linked.unlinkToken })).status, 503);
+  assert.deepEqual(requests, [["https://discord.com", "manual"], ["https://discord.com", "manual"]]);
+  assert.equal((await f.heartbeat(linked.heartbeatToken)).status, 200);
+});
+
+test("scheduled refresh diagnostics omit private fetch error text", async (t) => {
+  const f = fixture(t);
+  f.sql.prepare("INSERT INTO activity_panels VALUES (?, ?, ?, 0)").run(CHANNEL, GUILD, "123456789012345686");
+  const log = t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async () => { throw new TypeError("private request data"); });
+  await worker.scheduled({}, f.env);
+  assert.deepEqual(log.mock.calls[0].arguments, [
+    "LeetMesh activity scheduled refresh failed (no HTTP status, TypeError)",
+  ]);
+});
 
 test("a successful activity refresh survives failed interaction cleanup", async (t) => {
   const f = fixture(t);
